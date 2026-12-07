@@ -35,6 +35,10 @@ export class BottomFollow {
     }
   }
 
+  release(): void {
+    this.#following = false;
+  }
+
   userInput(now: number): void {
     this.#userUntil = now + USER_SCROLL_MS;
   }

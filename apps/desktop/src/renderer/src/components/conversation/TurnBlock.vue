@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ConversationId, ConversationItem } from '@mipa/protocol';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useCardReveal } from '../../conversation/card-reveal';
 import type { ChatBlock } from '../../conversation/chat-blocks';
 import type { Threads } from '../../conversation/threads';
 import { turnFiles } from '../../conversation/turn-files';
@@ -38,6 +39,17 @@ type ToolItem = Extract<ConversationItem, { kind: 'tool' }>;
 const toolsIn = (items: readonly ConversationItem[]): ToolItem[] =>
   items.flatMap((item) => (item.kind === 'tool' ? [item, ...toolsIn(props.threads.childrenOf(item.id))] : []));
 const changes = computed(() => turnFiles(toolsIn([...props.block.details, ...props.block.background])));
+const reveal = useCardReveal();
+
+watch(
+  () => reveal?.path.value,
+  () => {
+    if (reveal?.includes(props.block.details.map((item) => item.id)) === true) {
+      open.value = true;
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>

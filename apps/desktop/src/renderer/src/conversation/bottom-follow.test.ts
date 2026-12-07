@@ -21,6 +21,23 @@ class FakeBox implements ScrollBox {
 const NOW = 10_000;
 
 describe('BottomFollow', () => {
+  it('stays where the chat was moved once released, until the bottom is reached again', () => {
+    const follow = new BottomFollow();
+    const box = new FakeBox(1000, 400);
+    follow.keep(box);
+    follow.release();
+    box.scrollHeight = 1200;
+    follow.keep(box);
+    box.scrollTop = 200;
+    follow.scrolled(box, NOW + 5 * USER_SCROLL_MS);
+    follow.keep(box);
+    expect(follow.following).toBe(false);
+    expect(box.scrollTop).toBe(200);
+    box.scrollTop = 800;
+    follow.scrolled(box, NOW + 6 * USER_SCROLL_MS);
+    expect(follow.following).toBe(true);
+  });
+
   it('keeps the bottom in view as the content grows', () => {
     const follow = new BottomFollow();
     const box = new FakeBox(1000, 400);

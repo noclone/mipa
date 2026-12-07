@@ -2862,9 +2862,30 @@ try {
       (await evaluate(`document.querySelectorAll('.tool .run.running').length`)) === 2,
       String(await evaluate(`document.querySelectorAll('.tool .run.running').length`)),
     );
+    const entries = await evaluate(
+      `[...document.querySelectorAll('.items .awaiting .entry')].map((e) => ({ text: e.innerText.replace(/\\s+/g, ' ').trim(), enabled: !e.disabled }))`,
+    );
+    console.log('INFO waiting entries', JSON.stringify(entries));
+    check(
+      'the row lists the agent and the command, each running and clickable',
+      entries.length === 2 &&
+        entries.every((e) => e.enabled && e.text.endsWith('Running')) &&
+        entries.some((e) => e.text.startsWith('Agent Wait helper')) &&
+        entries.some((e) => e.text.startsWith('Command')),
+      JSON.stringify(entries),
+    );
+    const agentCard = `[...document.querySelectorAll('.items details.tool')].find((d) => d.querySelector(':scope > summary .name')?.innerText.trim() === 'Agent')`;
+    check('the agent card starts folded', (await evaluate(`${agentCard}?.open`)) === false);
     await shot('b1-waiting');
-    await clickText('.tool summary .name', 'Agent');
+    await clickText('.items .awaiting .entry', 'Agent');
     await sleep(500);
+    check('a click on the agent entry unfolds its card', (await evaluate(`${agentCard}?.open`)) === true);
+    check(
+      'the agent card is scrolled into view',
+      await evaluate(
+        `(() => { const c = ${agentCard}?.getBoundingClientRect(); const s = document.querySelector('.conversation .scroller').getBoundingClientRect(); return c !== undefined && c.top >= s.top - 1 && c.top < s.bottom; })()`,
+      ),
+    );
     await shot('b2-agent-card');
     const done = await waitFor(
       'every background task ended and the agent replied',

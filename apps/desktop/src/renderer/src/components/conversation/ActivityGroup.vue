@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { ConversationId } from '@mipa/protocol';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { type ActivitySegment, activitySummary, segmentTools, type ToolCategory } from '../../conversation/activity';
+import { useCardReveal } from '../../conversation/card-reveal';
 import type { Threads } from '../../conversation/threads';
 import { toolDisplayName } from '../../conversation/tool-summary';
 import AppIcon, { type IconName } from '../AppIcon.vue';
@@ -31,10 +32,22 @@ const ICONS: Readonly<Record<ToolCategory | 'mixed', IconName>> = {
 };
 
 const open = ref(false);
+const reveal = useCardReveal();
 const tools = computed(() => segmentTools(props.segment));
 const summary = computed(() => activitySummary(tools.value, props.live, props.cwd));
 const failed = computed(() => tools.value.some((tool) => tool.status === 'failed'));
 const done = computed(() => !props.live && tools.value.every((tool) => tool.status !== 'running'));
+
+watch(
+  () => reveal?.path.value,
+  () => {
+    if (reveal?.includes(props.segment.items.map((item) => item.id)) === true) {
+      open.value = true;
+    }
+  },
+  { immediate: true },
+);
+
 const images = computed(() =>
   tools.value.flatMap((tool) =>
     tool.images.map((_image, index) => ({

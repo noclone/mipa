@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { ConversationId, ConversationItem, PaneNode } from '@mipa/protocol';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch } from 'vue';
 import { type DraftAttachment, promptAttachments } from '../../conversation/attachments';
-import { isAwaitingBackground, waitingLabel } from '../../conversation/background';
+import { cardPath, isAwaitingBackground, waitingLabel, waitingTasks } from '../../conversation/background';
 import { BottomFollow, scrollsByKey } from '../../conversation/bottom-follow';
+import { CardReveal, CardRevealKey } from '../../conversation/card-reveal';
 import { chatBlocks } from '../../conversation/chat-blocks';
 import { type Draft, draftAfterRewind, draftPromptText, EMPTY_DRAFT, isDraftBlank } from '../../conversation/draft';
 import { useConversationHosts } from '../../conversation/hosts';
@@ -16,7 +17,7 @@ import { commandTarget, useCommands } from '../../keyboard/commands';
 import { useKeybindings } from '../../keyboard/keybindings';
 import { useUi } from '../../ui/ui-state';
 import { useWindowFocus } from '../../ui/window-focus';
-import ConversationStatusIcon from '../ConversationStatusIcon.vue';
+import BackgroundWaiting from './BackgroundWaiting.vue';
 import ChatFindBar from './ChatFindBar.vue';
 import ConversationItemView from './ConversationItemView.vue';
 import MessageComposer from './MessageComposer.vue';
@@ -62,7 +63,7 @@ const threads = computed(() => threadItems(host.items));
 const positions = computed(() => new Map(host.items.map((item, position) => [item.id, position])));
 const busy = computed(() => status.value.activity !== 'idle');
 const awaiting = computed(() => (isAwaitingBackground(status.value) ? waitingLabel(status.value.background) : null));
-const awaitingDetail = computed(() => status.value.background.map((task) => task.label).join('\n'));
+const awaitingTasks = computed(() => waitingTasks(status.value.background, host.items));
 const rewindable = computed(() => rewindableMessages(host.items));
 const blocks = computed(() =>
   chatBlocks(threads.value.roots, (id) => positions.value.get(id) ?? -1, host.newFrom.value, busy.value),
@@ -82,6 +83,8 @@ const interruptKey = computed(() => {
 });
 
 const bottom = new BottomFollow();
+const reveal = new CardReveal();
+provide(CardRevealKey, reveal);
 let observer: ResizeObserver | null = null;
 
 const onScroll = (): void => {
@@ -109,6 +112,21 @@ const onKeyDown = (event: KeyboardEvent): void => {
     (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement);
   if (scrollsByKey(event.key, editing)) {
     bottom.userInput(performance.now());
+  }
+};
+
+const revealCard = async (toolUseId: string): Promise<void> => {
+  const path = cardPath(host.items, toolUseId);
+  reveal.start(path);
+  let card: Element | null = null;
+  for (let depth = 0; depth <= path.length && card === null; depth++) {
+    await nextTick();
+    card = content.value?.querySelector(`[data-tool-id="${CSS.escape(toolUseId)}"]`) ?? null;
+  }
+  reveal.end();
+  if (card !== null) {
+    bottom.release();
+    card.scrollIntoView({ block: 'start' });
   }
 };
 
@@ -316,10 +334,12 @@ watch(
             :threads="threads"
           />
         </template>
-        <div v-if="awaiting !== null" class="awaiting" role="status" :title="awaitingDetail">
-          <ConversationStatusIcon state="background" :label="awaiting" />
-          <span>{{ awaiting }}</span>
-        </div>
+        <BackgroundWaiting
+          v-if="awaiting !== null"
+          :label="awaiting"
+          :tasks="awaitingTasks"
+          @reveal="(toolUseId) => void revealCard(toolUseId)"
+        />
       </div>
     </div>
     <div class="composer-area">
@@ -375,13 +395,6 @@ watch(
   margin-top: 24px;
   color: var(--fg-muted);
   text-align: center;
-}
-
-.awaiting {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  color: var(--fg-faint);
 }
 
 .placeholder.error {

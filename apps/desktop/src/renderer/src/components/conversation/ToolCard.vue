@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { ConversationId, ConversationItem } from '@mipa/protocol';
-import { computed } from 'vue';
+import { computed, useTemplateRef, watch } from 'vue';
 import { RUN_LABELS } from '../../conversation/background';
+import { useCardReveal } from '../../conversation/card-reveal';
 import { toolDiff } from '../../conversation/diff';
 import type { Threads } from '../../conversation/threads';
 import { toolDisplayName, toolInputText, toolSummary } from '../../conversation/tool-summary';
 import AppIcon from '../AppIcon.vue';
+import BackgroundPill from './BackgroundPill.vue';
 import ConversationItemView from './ConversationItemView.vue';
 import ToolDiff from './ToolDiff.vue';
 
@@ -25,10 +27,22 @@ const steps = computed(() => children.value.filter((child) => child.kind === 'to
 const grouped = computed(() => children.value.length > 0);
 const STATUS_LABELS = { running: 'Running', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' } as const;
 const state = computed(() => props.item.background?.status ?? props.item.status);
+const card = useTemplateRef<HTMLDetailsElement>('card');
+const reveal = useCardReveal();
+
+watch(
+  [() => reveal?.path.value, card],
+  () => {
+    if (card.value !== null && reveal?.includes([props.item.id]) === true) {
+      card.value.open = true;
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <details class="tool" :class="[state, { grouped, nested }]">
+  <details ref="card" class="tool" :class="[state, { grouped, nested }]" :data-tool-id="item.id">
     <summary>
       <AppIcon v-if="grouped" name="chevronRight" :size="12" class="chevron" />
       <AppIcon
@@ -50,10 +64,12 @@ const state = computed(() => props.item.background?.status ?? props.item.status)
       <span v-else class="dot" role="img" :aria-label="STATUS_LABELS[state]" />
       <span class="name">{{ toolDisplayName(item.name) }}</span>
       <span v-if="summary !== null" class="summary">{{ summary }}</span>
-      <span v-if="item.background !== null" class="run" :class="item.background.status">
-        <span v-if="item.background.status === 'running'" class="run-spinner" aria-hidden="true" />
-        {{ RUN_LABELS[item.background.status] }}
-      </span>
+      <BackgroundPill
+        v-if="item.background !== null"
+        class="run"
+        :status="item.background.status"
+        :label="RUN_LABELS[item.background.status]"
+      />
       <span v-if="steps > 0" class="steps">{{ steps === 1 ? '1 step' : `${steps} steps` }}</span>
     </summary>
     <div class="body">
@@ -161,49 +177,7 @@ summary:focus-visible {
 }
 
 .run {
-  display: flex;
-  flex: none;
-  gap: 5px;
-  align-items: center;
   margin-left: auto;
-  padding: 1px 7px;
-  border: 1px solid color-mix(in srgb, var(--background-work) 45%, transparent);
-  border-radius: 999px;
-  color: var(--background-work);
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-
-.run.completed {
-  border-color: rgb(255 255 255 / 10%);
-  color: var(--success);
-}
-
-.run.failed {
-  border-color: var(--danger-border);
-  color: var(--danger-fg);
-}
-
-.run.stopped {
-  border-color: rgb(255 255 255 / 10%);
-  color: var(--fg-faint);
-}
-
-.run-spinner {
-  box-sizing: border-box;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .steps {
