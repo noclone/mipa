@@ -1,0 +1,516 @@
+
+### +0.0s setup
+{
+  "baseUrl": "https://api.anthropic.com",
+  "cwd": "/home/me/mipa/spikes/agent-sdk-bridge/workdir",
+  "claudeCodeVersion": "2.1.336",
+  "scopes": [
+    "user:file_upload",
+    "user:inference",
+    "user:mcp_servers",
+    "user:plugins",
+    "user:privacy_consents:write",
+    "user:profile",
+    "user:sessions:claude_code"
+  ]
+}
+
+### +0.4s createCodeSession
+{
+  "sessionId": "cse_01EXAMPLESESSION0000001"
+}
+
+### +0.6s fetchRemoteCredentials
+{
+  "apiBaseUrl": "https://api.anthropic.com",
+  "expiresIn": 46800,
+  "epoch": 1
+}
+
+### +0.8s attachBridgeSession
+{
+  "connected": false
+}
+
+### +0.9s waiting
+Open the Claude app (Code tab) or claude.ai/code and look for the session "mipa bridge spike" (cse_01EXAMPLESESSION0000001). Send messages, ask for a file write to test permissions, then send "stop spike". Auto-stop after 30 min.
+
+### +4.5s assistant
+The file hello.txt says: "hello from the mipa bridge spike".
+
+### +4.5s turn result
+{
+  "subtype": "success",
+  "cost": 0.00206526,
+  "counts": {
+    "command_lifecycle": 2,
+    "system:init": 1,
+    "rate_limit_event": 1,
+    "assistant": 2,
+    "user": 1,
+    "result": 1
+  }
+}
+
+### +51.2s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "e60c91d6-f4e4-4f85-9e80-1a2680ca499f",
+  "text": "Quelle heure est il selon toi ?",
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +55.9s assistant
+Il est 14 h 12 (heure de Paris, CET), le lundi 7 décembre 2026. Je l'ai lu avec la commande `date` sur la machine, pas à partir de mes propres connaissances.
+
+### +56.0s turn result
+{
+  "subtype": "success",
+  "cost": 0.0026705400000000003,
+  "counts": {
+    "command_lifecycle": 5,
+    "system:init": 2,
+    "rate_limit_event": 2,
+    "assistant": 5,
+    "user": 2,
+    "result": 2,
+    "system:thinking_tokens": 2
+  }
+}
+
+### +60.9s status
+{
+  "connected": true,
+  "sequenceNum": 20,
+  "epoch": 1
+}
+
+### +73.2s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "76f2410a-9759-4f6c-85f3-8bff75e84074",
+  "text": "Créé notes.txt avec hi dedans ",
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +74.4s permission asked, forwarding to claude.ai
+{
+  "toolName": "Write",
+  "requestId": "19fd6b08-4fb4-4791-84c8-77405b1d6483",
+  "input": {
+    "file_path": "/home/me/mipa/spikes/agent-sdk-bridge/workdir/notes.txt",
+    "content": "hi\n"
+  }
+}
+
+### +76.9s permission response from claude.ai
+{
+  "requestId": "19fd6b08-4fb4-4791-84c8-77405b1d6483",
+  "known": true,
+  "response": {
+    "request_id": "19fd6b08-4fb4-4791-84c8-77405b1d6483",
+    "response": {
+      "behavior": "allow",
+      "toolUseID": "toolu_015KCpdk9ZJEJoCnBpDjUPbc",
+      "tool_name": "Write",
+      "updatedInput": {
+        "content": "hi\n",
+        "file_path": "/home/me/mipa/spikes/agent-sdk-bridge/workdir/notes.txt"
+      }
+    },
+    "subtype": "success"
+  }
+}
+
+### +77.8s assistant
+J'ai créé `notes.txt` dans le répertoire de travail, avec le texte « hi ».
+
+### +77.9s turn result
+{
+  "subtype": "success",
+  "cost": 0.0032373600000000003,
+  "counts": {
+    "command_lifecycle": 8,
+    "system:init": 3,
+    "rate_limit_event": 2,
+    "assistant": 7,
+    "user": 3,
+    "result": 3,
+    "system:thinking_tokens": 2
+  }
+}
+
+### +97.0s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "422be4fb-2597-4cbd-963d-ea95b91d5241",
+  "text": "Compte de 1 à 300 un nombre par ligne ",
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +101.3s assistant
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+40
+41
+42
+43
+44
+45
+46
+47
+48
+49
+50
+51
+52
+53
+54
+55
+56
+57
+58
+59
+60
+61
+62
+63
+64
+65
+66
+67
+68
+69
+70
+71
+72
+73
+74
+75
+76
+77
+78
+79
+80
+81
+82
+83
+84
+85
+86
+87
+88
+89
+90
+91
+92
+93
+94
+95
+96
+97
+98
+99
+100
+101
+102
+103
+104
+105
+106
+107
+108
+109
+110
+111
+112
+113
+114
+115
+116
+117
+118
+119
+120
+121
+122
+123
+124
+125
+126
+127
+128
+129
+130
+131
+132
+133
+134
+135
+136
+137
+138
+139
+140
+141
+142
+143
+144
+145
+146
+147
+148
+149
+150
+151
+152
+153
+154
+155
+156
+157
+158
+159
+160
+161
+162
+163
+164
+165
+166
+167
+168
+169
+170
+171
+172
+173
+174
+175
+176
+177
+178
+179
+180
+181
+182
+183
+184
+185
+186
+187
+188
+189
+190
+191
+192
+193
+194
+195
+196
+197
+198
+199
+200
+201
+202
+203
+204
+205
+206
+207
+208
+209
+210
+211
+212
+213
+214
+215
+216
+217
+218
+219
+220
+221
+222
+223
+224
+225
+226
+227
+228
+229
+230
+231
+232
+233
+234
+235
+236
+237
+238
+239
+240
+241
+242
+243
+244
+245
+246
+247
+248
+249
+250
+251
+252
+253
+254
+255
+256
+257
+258
+259
+260
+261
+262
+263
+264
+265
+266
+267
+268
+269
+270
+271
+272
+273
+274
+275
+276
+277
+278
+279
+280
+281
+282
+283
+284
+285
+286
+287
+288
+289
+290
+291
+292
+293
+294
+295
+296
+297
+298
+299
+300
+
+### +101.3s turn result
+{
+  "subtype": "success",
+  "cost": 0.00394801,
+  "counts": {
+    "command_lifecycle": 11,
+    "system:init": 4,
+    "rate_limit_event": 2,
+    "assistant": 9,
+    "user": 3,
+    "result": 4,
+    "system:thinking_tokens": 5
+  }
+}
+
+### +111.8s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "57c454b6-1993-4a51-97ce-bdfb7b95ecc2",
+  "text": "stop spike",
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +111.8s stopping
+stopped from claude.ai
+
+### +112.0s query ended
+{
+  "command_lifecycle": 12,
+  "system:init": 4,
+  "rate_limit_event": 2,
+  "assistant": 9,
+  "user": 3,
+  "result": 4,
+  "system:thinking_tokens": 5
+}
