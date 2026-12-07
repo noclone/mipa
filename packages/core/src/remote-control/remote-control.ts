@@ -4,6 +4,7 @@ import {
   type ConversationActivity,
   type ConversationId,
   type ConversationStatus,
+  MAX_ATTACHMENTS_DATA_LENGTH,
   type PermissionAnswer,
   type PermissionMode,
   PromptAttachment,
@@ -26,6 +27,8 @@ import {
   BridgeRejectedError,
   type BridgeVerdict,
 } from './bridge-client';
+import type { PhoneFiles } from './phone-files';
+import { imageMediaType } from './phone-files';
 import type { SequenceStore } from './sequence-store';
 
 export interface RemoteConversations {
@@ -43,6 +46,7 @@ export interface RemoteConversations {
 export interface RemoteControlOptions {
   readonly client: BridgeClient;
   readonly sequences: SequenceStore;
+  readonly files: PhoneFiles;
   conversations(): RemoteConversations;
   transcript(providerSessionId: string): Promise<readonly unknown[]>;
   watchLogin(changed: () => void): () => void;
@@ -74,6 +78,7 @@ interface Link {
   stopped: boolean;
   replay: string | null;
   readonly asked: Map<string, string>;
+  inbound: Promise<void>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -117,6 +122,65 @@ export const remotePrompt = (message: Record<string, unknown>): Prompt | null =>
     return null;
   }
   return { text, attachments, ...(remoteAttachments.length === 0 ? {} : { remoteAttachments }) };
+};
+
+const PhoneFile = z.object({
+  file_uuid: z.string().min(1),
+  file_name: z.string().nullish(),
+  is_image: z.boolean().nullish(),
+});
+
+export const withPhoneImages = async (
+  prompt: Prompt,
+  files: PhoneFiles,
+  log: (message: string) => void,
+): Promise<Prompt> => {
+  const remote = prompt.remoteAttachments ?? [];
+  if (remote.length === 0) {
+    return prompt;
+  }
+  const downloads = await Promise.all(
+    remote.map(async (entry) => {
+      const file = PhoneFile.safeParse(entry);
+      if (!file.success || file.data.is_image === false) {
+        return null;
+      }
+      const download = await files.download(file.data.file_uuid);
+      if (download.kind === 'failed') {
+        log(`remote control: kept phone file ${file.data.file_uuid} for the agent: ${download.reason}`);
+        return null;
+      }
+      const mediaType = imageMediaType(download.bytes);
+      if (mediaType === null) {
+        return null;
+      }
+      const attachment = PromptAttachment.safeParse({
+        kind: 'image',
+        name: file.data.file_name || 'Phone photo',
+        mediaType,
+        data: download.bytes.toString('base64'),
+      });
+      return attachment.success && attachment.data.kind === 'image' ? attachment.data : null;
+    }),
+  );
+  let budget =
+    MAX_ATTACHMENTS_DATA_LENGTH -
+    prompt.attachments.reduce(
+      (total, attachment) => total + (attachment.kind === 'image' ? attachment.data.length : 0),
+      0,
+    );
+  const attachments = [...prompt.attachments];
+  const kept: unknown[] = [];
+  remote.forEach((entry, index) => {
+    const image = downloads[index];
+    if (image != null && image.data.length <= budget) {
+      budget -= image.data.length;
+      attachments.push(image);
+    } else {
+      kept.push(entry);
+    }
+  });
+  return { text: prompt.text, attachments, ...(kept.length === 0 ? {} : { remoteAttachments: kept }) };
 };
 
 export const replayedMessage = (message: unknown): unknown => {
@@ -232,6 +296,7 @@ export class RemoteControl implements RemoteControlHub {
       stopped: false,
       replay,
       asked: new Map(),
+      inbound: Promise.resolve(),
     };
     this.#links.set(conversationId, link);
     void this.#attach(link);
@@ -401,7 +466,12 @@ export class RemoteControl implements RemoteControlHub {
           return;
         }
         const uuid = typeof message.uuid === 'string' && UUID_PATTERN.test(message.uuid) ? message.uuid : randomUUID();
-        conversations().promptFromRemote(link.conversationId, prompt, uuid).catch(report('a prompt'));
+        link.inbound = link.inbound
+          .then(async () => {
+            const resolved = await withPhoneImages(prompt, this.#options.files, this.#options.log);
+            await conversations().promptFromRemote(link.conversationId, resolved, uuid);
+          })
+          .catch(report('a prompt'));
       },
       permissionAnswer: (requestId, verdict) => {
         const toolName = link.asked.get(requestId);

@@ -21,6 +21,7 @@ import {
   BridgeUnavailableError,
   type NewBridgeSession,
 } from './bridge-client';
+import type { PhoneFileDownload, PhoneFiles } from './phone-files';
 import {
   DEFAULT_TITLE,
   permissionAnswer,
@@ -29,6 +30,7 @@ import {
   type RemoteConversations,
   remotePrompt,
   retryDelay,
+  withPhoneImages,
 } from './remote-control';
 import type { SequenceStore } from './sequence-store';
 
@@ -159,14 +161,38 @@ class FakeConversations implements RemoteConversations {
   }
 }
 
-const settle = async (): Promise<void> => {
-  for (let round = 0; round < 5; round += 1) {
-    await Promise.resolve();
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+
+class FakePhoneFiles implements PhoneFiles {
+  readonly files = new Map<string, Buffer>();
+  readonly requested: string[] = [];
+  readonly #held = new Map<string, Promise<void>>();
+
+  hold(fileUuid: string): () => void {
+    let release = (): void => {};
+    this.#held.set(
+      fileUuid,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    return release;
   }
-};
+
+  async download(fileUuid: string): Promise<PhoneFileDownload> {
+    this.requested.push(fileUuid);
+    await this.#held.get(fileUuid);
+    const bytes = this.files.get(fileUuid);
+    return bytes === undefined ? { kind: 'failed', reason: 'status 404' } : { kind: 'downloaded', bytes };
+  }
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const setup = (options: { transcript?: readonly unknown[] } = {}) => {
   const client = new FakeClient();
+  const files = new FakePhoneFiles();
   const sequences = new MemorySequences();
   const conversations = new FakeConversations();
   const scheduled: { delay: number; run: () => void; cancelled: boolean }[] = [];
@@ -176,6 +202,7 @@ const setup = (options: { transcript?: readonly unknown[] } = {}) => {
   const remote = new RemoteControl({
     client,
     sequences,
+    files,
     conversations: () => conversations,
     transcript: async (sessionId) => {
       transcripts.push(sessionId);
@@ -198,6 +225,7 @@ const setup = (options: { transcript?: readonly unknown[] } = {}) => {
   });
   return {
     client,
+    files,
     sequences,
     conversations,
     scheduled,
@@ -268,6 +296,70 @@ describe('remotePrompt', () => {
   it('ignores messages that are not prompts', () => {
     expect(remotePrompt({ type: 'assistant', message: { content: 'hi' } })).toBeNull();
     expect(remotePrompt({ type: 'user', message: { role: 'user', content: '   ' } })).toBeNull();
+  });
+});
+
+describe('withPhoneImages', () => {
+  const photo = (fileUuid: string, extra: Record<string, unknown> = {}) => ({
+    file_uuid: fileUuid,
+    file_name: `${fileUuid}.jpg`,
+    ...extra,
+  });
+
+  it('downloads the phone photos and attaches them as images', async () => {
+    const files = new FakePhoneFiles();
+    files.files.set('f1', JPEG);
+    files.files.set('f2', PNG);
+    const prompt = await withPhoneImages(
+      { text: 'look', attachments: [], remoteAttachments: [photo('f1'), photo('f2', { file_name: '' })] },
+      files,
+      () => {},
+    );
+    expect(prompt).toEqual({
+      text: 'look',
+      attachments: [
+        { kind: 'image', name: 'f1.jpg', mediaType: 'image/jpeg', data: JPEG.toString('base64') },
+        { kind: 'image', name: 'Phone photo', mediaType: 'image/png', data: PNG.toString('base64') },
+      ],
+    });
+  });
+
+  it('leaves to the agent the files it cannot download, that are not images or that are malformed', async () => {
+    const files = new FakePhoneFiles();
+    files.files.set('text', Buffer.from('plain text'));
+    files.files.set('doc', JPEG);
+    const logs: string[] = [];
+    const remoteAttachments = [photo('missing'), photo('text'), photo('doc', { is_image: false }), { name: 'x' }];
+    const prompt = await withPhoneImages({ text: '', attachments: [], remoteAttachments }, files, (message) =>
+      logs.push(message),
+    );
+    expect(prompt).toEqual({ text: '', attachments: [], remoteAttachments });
+    expect(files.requested).toEqual(['missing', 'text']);
+    expect(logs).toEqual(['remote control: kept phone file missing for the agent: status 404']);
+  });
+
+  it('leaves to the agent the photos that would exceed the size of a prompt', async () => {
+    const files = new FakePhoneFiles();
+    files.files.set('f1', JPEG);
+    const inline = {
+      kind: 'image' as const,
+      name: 'big',
+      mediaType: 'image/png' as const,
+      data: 'A'.repeat(11_999_996),
+    };
+    const prompt = await withPhoneImages(
+      { text: '', attachments: [inline], remoteAttachments: [photo('f1')] },
+      files,
+      () => {},
+    );
+    expect(prompt).toEqual({ text: '', attachments: [inline], remoteAttachments: [photo('f1')] });
+  });
+
+  it('returns a prompt without phone files unchanged', async () => {
+    const files = new FakePhoneFiles();
+    const prompt = { text: 'hi', attachments: [] };
+    await expect(withPhoneImages(prompt, files, () => {})).resolves.toBe(prompt);
+    expect(files.requested).toEqual([]);
   });
 });
 
@@ -401,6 +493,33 @@ describe('RemoteControl', () => {
     expect(conversations.prompts[1]?.messageId).toMatch(/^[0-9a-f-]{36}$/);
     expect(conversations.prompts[1]?.messageId).not.toBe('not-a-uuid');
     expect(sequences.get(CONVERSATION)).toBe(7);
+  });
+
+  it('sends a phone photo as an image, keeping the prompts in the order they arrived', async () => {
+    const { remote, client, conversations, files } = setup();
+    remote.connect(CONVERSATION, SESSION, null);
+    await settle();
+    files.files.set('f1', JPEG);
+    const release = files.hold('f1');
+    client.last.callbacks.message({
+      type: 'user',
+      uuid: UUID,
+      message: { role: 'user', content: [] },
+      file_attachments: [{ file_uuid: 'f1', file_name: 'photo.jpg', is_image: true }],
+    });
+    client.last.callbacks.message({ type: 'user', message: { role: 'user', content: 'and then' } });
+    await settle();
+    expect(conversations.prompts).toEqual([]);
+    release();
+    await settle();
+    expect(conversations.prompts.map((entry) => entry.prompt)).toEqual([
+      {
+        text: '',
+        attachments: [{ kind: 'image', name: 'photo.jpg', mediaType: 'image/jpeg', data: JPEG.toString('base64') }],
+      },
+      { text: 'and then', attachments: [] },
+    ]);
+    expect(conversations.prompts[0]?.messageId).toBe(UUID);
   });
 
   it('forwards permission requests and routes the phone answers to permissions or questions', async () => {

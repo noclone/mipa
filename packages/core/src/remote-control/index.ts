@@ -4,8 +4,10 @@ import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 import { claudeConfigDir, fullHistoryStore } from '../conversations/claude-files';
 import type { BridgeClient } from './bridge-client';
 import { credentialsPath, readAccessToken } from './claude-login';
+import type { PhoneFiles } from './phone-files';
+import { ClaudeAiFiles } from './phone-files';
 import { RemoteControl, type RemoteConversations } from './remote-control';
-import { SdkBridgeClient } from './sdk-bridge-client';
+import { BRIDGE_BASE_URL, SdkBridgeClient } from './sdk-bridge-client';
 import { FileSequenceStore } from './sequence-store';
 
 export type { BridgeClient } from './bridge-client';
@@ -19,14 +21,17 @@ export interface RemoteControlSetup {
   conversations(): RemoteConversations;
   log(message: string): void;
   readonly client?: BridgeClient;
+  readonly files?: PhoneFiles;
 }
 
 export const createRemoteControl = async (setup: RemoteControlSetup): Promise<RemoteControl> => {
   const configDir = claudeConfigDir(setup.env);
   const store = fullHistoryStore(configDir);
   const loginFile = credentialsPath(configDir);
+  const accessToken = (): Promise<string | null> => readAccessToken(configDir);
   return new RemoteControl({
-    client: setup.client ?? new SdkBridgeClient({ accessToken: () => readAccessToken(configDir) }),
+    client: setup.client ?? new SdkBridgeClient({ accessToken }),
+    files: setup.files ?? new ClaudeAiFiles({ accessToken, baseUrl: BRIDGE_BASE_URL }),
     sequences: await FileSequenceStore.open(path.join(setup.stateDir, 'remote-control.json')),
     conversations: setup.conversations,
     transcript: (sessionId) => getSessionMessages(sessionId, { sessionStore: store }),
