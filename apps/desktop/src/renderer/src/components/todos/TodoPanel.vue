@@ -12,6 +12,7 @@ import {
 } from '../../todos/todo-images';
 import { agentLabel, STATUS_LABELS, todoSections } from '../../todos/todo-view';
 import { useToasts } from '../../ui/toasts';
+import { useUi } from '../../ui/ui-state';
 import AppIcon from '../AppIcon.vue';
 import StoredTodoImage from './StoredTodoImage.vue';
 import TodoImageThumb from './TodoImageThumb.vue';
@@ -20,6 +21,7 @@ const props = defineProps<{ project: Project }>();
 const core = useCore();
 const toasts = useToasts();
 const panel = useExplorerPanel();
+const ui = useUi();
 const input = useTemplateRef<HTMLTextAreaElement>('input');
 
 const draft = ref('');
@@ -174,6 +176,20 @@ const onEditKeydown = (event: KeyboardEvent, item: TodoItem): void => {
   }
 };
 
+const onPanelKeydown = (event: KeyboardEvent): void => {
+  if (
+    event.key === 'Escape' &&
+    !event.defaultPrevented &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    event.preventDefault();
+    ui.requestPaneFocus();
+  }
+};
+
 const showAgent = (item: TodoItem): void => {
   if (item.conversationId !== null) {
     void core.request('conversation.show', { conversationId: item.conversationId }).catch(() => undefined);
@@ -193,7 +209,7 @@ const work = async (): Promise<void> => {
 </script>
 
 <template>
-  <section class="todo-panel" aria-label="TODO">
+  <section class="todo-panel" aria-label="TODO" @keydown="onPanelKeydown">
     <header class="header">
       <span class="title">TODO</span>
       <span v-if="sections.pending.length > 0" class="count">{{ sections.pending.length }}</span>

@@ -1921,6 +1921,36 @@ try {
     );
     check('Work on TODO is enabled', !(await evaluate(`document.querySelector('.todo-panel .work').disabled`)));
     await shot('t3-done');
+    const focusInPanel = () => evaluate(`document.activeElement?.closest('.todo-panel') != null`);
+    const focusInPane = () => evaluate(`document.activeElement?.closest('.pane') != null`);
+    const panelShown = () => evaluate(`document.querySelector('.todo-panel') !== null`);
+    await evaluate(`document.querySelector('.todo-panel .draft').focus()`);
+    await chord({ key: 'Escape', code: 'Escape' });
+    await sleep(300);
+    check('Esc in the TODO list gives the focus to the pane', !(await focusInPanel()) && (await focusInPane()));
+    check('Esc keeps the TODO list open', await panelShown());
+    await alt('t', 'KeyT');
+    await waitFor(
+      'Alt+t focuses the field of the TODO list',
+      `document.activeElement === document.querySelector('.todo-panel .draft')`,
+      5000,
+    );
+    await alt('t', 'KeyT');
+    await waitFor('Alt+t again hides the TODO list', `document.querySelector('.todo-panel') === null`, 5000);
+    check('the focus is back in the pane', await focusInPane());
+    await alt('t', 'KeyT');
+    await waitFor('Alt+t shows the TODO list again', `document.querySelector('.todo-panel') !== null`, 5000);
+    await shot('t4-shortcut');
+    await alt('p', 'KeyP');
+    await typeText('work on todo');
+    const workRow = await waitFor(
+      'the palette offers Work on TODO with its shortcut',
+      `[...document.querySelectorAll('[role=option]')].find((r) => r.innerText.includes('Work on TODO'))?.innerText ?? null`,
+      5000,
+    );
+    check('Work on TODO shows Alt+Shift+T', /Alt\+Shift\+T/i.test(workRow ?? ''), JSON.stringify(workRow));
+    await shot('t5-palette');
+    await chord({ key: 'Escape', code: 'Escape' });
   } else if (phase === 'codecopy') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });

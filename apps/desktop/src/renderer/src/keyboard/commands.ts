@@ -5,8 +5,10 @@ import {
   layoutPanes,
   type PaneNode,
   type Project,
+  pendingTodos,
   type SplitDirection,
   type Tab,
+  todoOwner,
   type WorkspaceState,
 } from '@mipa/protocol';
 import { type InjectionKey, inject } from 'vue';
@@ -311,11 +313,26 @@ export const createCommands = ({
       commandId: 'todo.toggle',
       title: 'Toggle the TODO list',
       scope: 'global',
-      defaults: [],
+      defaults: ['Alt+t'],
       available: (target) => target.project !== null,
       run: () => {
         if (explorer.toggleFromKeyboard('todo', panelViewHasFocus('todo')) === 'hidden') {
           ui.requestPaneFocus();
+        }
+      },
+    },
+    {
+      commandId: 'todo.work',
+      title: 'Work on TODO',
+      scope: 'global',
+      defaults: ['Alt+Shift+t'],
+      available: (target) =>
+        target.state !== null &&
+        target.project !== null &&
+        pendingTodos(todoOwner(target.state, target.project.id)?.todos ?? []).length > 0,
+      run: async (target) => {
+        if (target.project !== null) {
+          await request('agents.workOnTodos', { projectId: target.project.id }).catch(ignore);
         }
       },
     },
