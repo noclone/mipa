@@ -1,0 +1,340 @@
+
+### +0.4s createCodeSession
+{
+  "sessionId": "cse_01EXAMPLESESSION0000002"
+}
+
+### +0.8s attached
+{
+  "epoch": 1
+}
+
+### +0.9s replaying history
+{
+  "messages": 16,
+  "types": "user,assistant,user,assistant,user,assistant,assistant,user,assistant,user,assistant,user,assistant,user,assistant,assistant"
+}
+
+### +1.3s history replayed and flushed
+
+### +1.3s waiting
+Session "mipa bridge replay spike" (cse_01EXAMPLESESSION0000002). Auto-stop after 30 min.
+
+### +90.6s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "0dddf877-63c9-49d2-9c2a-89624faa0a74",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Utilise askuserquestion pour me demander ma couleur préférée parmis 3 choix"
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +90.8s sdk init
+{
+  "sessionId": "cf267b24-c4a0-46c9-ae0c-65e7cdafcfb5",
+  "model": "claude-sonnet-5-5"
+}
+
+### +92.6s permission asked, forwarding to claude.ai
+{
+  "toolName": "AskUserQuestion",
+  "requestId": "f2a52faf-e1f7-484e-b693-5add8d313bc1",
+  "input": {
+    "questions": [
+      {
+        "question": "Quelle est ta couleur préférée ?",
+        "header": "Couleur",
+        "options": [
+          {
+            "label": "Bleu",
+            "description": "Comme le ciel ou la mer"
+          },
+          {
+            "label": "Vert",
+            "description": "Comme la forêt"
+          },
+          {
+            "label": "Rouge",
+            "description": "Comme les coquelicots"
+          }
+        ],
+        "multiSelect": false
+      }
+    ]
+  }
+}
+
+### +101.4s permission response from claude.ai
+{
+  "requestId": "f2a52faf-e1f7-484e-b693-5add8d313bc1",
+  "known": true,
+  "response": {
+    "request_id": "f2a52faf-e1f7-484e-b693-5add8d313bc1",
+    "response": {
+      "behavior": "allow",
+      "toolUseID": "toolu_01Tpqyvu6JA5rjSzNma4D9xt",
+      "tool_name": "AskUserQuestion",
+      "updatedInput": {
+        "answers": {
+          "Quelle est ta couleur préférée ?": "Vert"
+        },
+        "questions": [
+          {
+            "header": "Couleur",
+            "options": [
+              {
+                "description": "Comme le ciel ou la mer",
+                "label": "Bleu"
+              },
+              {
+                "description": "Comme la forêt",
+                "label": "Vert"
+              },
+              {
+                "description": "Comme les coquelicots",
+                "label": "Rouge"
+              }
+            ],
+            "question": "Quelle est ta couleur préférée ?"
+          }
+        ]
+      }
+    },
+    "subtype": "success"
+  }
+}
+
+### +102.1s assistant
+Ta couleur préférée est donc le **vert** 🌲.
+
+### +102.1s turn result
+{
+  "subtype": "success",
+  "cost": 0.09993601
+}
+
+### +120.6s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "ea6aae93-d20d-4d97-a4f0-e4f4e5e233b7",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Décris cette image "
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "file_attachments",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +121.2s sdk init
+{
+  "sessionId": "cf267b24-c4a0-46c9-ae0c-65e7cdafcfb5",
+  "model": "claude-sonnet-5-5"
+}
+
+### +121.3s status
+{
+  "connected": true,
+  "sequenceNum": 35,
+  "epoch": 1
+}
+
+### +125.9s assistant
+Cette photo montre une personne en pleine rencontre avec un **lémur catta** (maki catta), dans un cadre automnal.
+
+**Au premier plan**
+- Une femme portant un bonnet prune foncé, des lunettes à monture écaille, un sweat rose et un gilet bleu marine.
+- Son gilet porte l'inscription orange « **Zoo de la Flèche – Keeper for a day** » (soigneur d'un jour).
+- Les mains gantées de plastique et réunies en… (1255 chars)
+
+### +126.0s turn result
+{
+  "subtype": "success",
+  "cost": 0.11898451
+}
+
+### +155.3s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "aa595d12-edc0-4c35-bcd2-2c13016bb46d",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Écris un essai de 2k mots sur l'histoire du train"
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +155.4s sdk init
+{
+  "sessionId": "cf267b24-c4a0-46c9-ae0c-65e7cdafcfb5",
+  "model": "claude-sonnet-5-5"
+}
+
+### +193.5s assistant
+# Sur les rails : une histoire du train
+
+Peu d'inventions ont transformé le monde aussi profondément que le chemin de fer. En moins d'un siècle, il a raccourci les distances, déplacé des populations entières, nourri l'industrie, redessiné les villes et jusqu'à notre manière de mesurer le temps. Avant lui, l'être humain voyageait au rythme de ses jambes, du cheval ou du vent. Avec lui, la vitesse e… (12576 chars)
+
+### +193.5s turn result
+{
+  "subtype": "success",
+  "cost": 0.18267150999999998
+}
+
+### +202.1s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "ae4cc587-53bc-4ba7-9993-af0cdb923bc0",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Un autre"
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +202.1s sdk init
+{
+  "sessionId": "cf267b24-c4a0-46c9-ae0c-65e7cdafcfb5",
+  "model": "claude-sonnet-5-5"
+}
+
+### +206.3s interrupt from claude.ai
+
+### +206.3s interrupt done
+
+### +206.3s assistant
+# Le siècle des gares : comment le train a changé notre regard sur le monde
+
+On raconte souvent l'histoire du train comme une succession d'exploits : une première locomotive, une première ligne, un record de vitesse. Mais le chemin de fer n'a pas seulement déplacé des corps et des marchandises. Il a modifié la façon de percevoir le paysage, d'organiser les journées, de rêver, d'avoir peur, de se s… (985 chars)
+
+### +206.3s turn result
+{
+  "subtype": "error_during_execution",
+  "cost": 0.21424170999999997
+}
+
+### +221.3s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "5430ea63-f079-40ec-9cce-abb500b86557",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "restart spike"
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +221.3s reattach: closing the handle
+{
+  "sequenceNum": 66
+}
+
+### +221.7s attached
+{
+  "epoch": 2,
+  "initialSequenceNum": 66
+}
+
+### +232.2s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "cdd0e987-651c-4e6b-898c-2b7a43a93fba",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Dis bonjour "
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +232.2s sdk init
+{
+  "sessionId": "cf267b24-c4a0-46c9-ae0c-65e7cdafcfb5",
+  "model": "claude-sonnet-5-5"
+}
+
+### +232.9s assistant
+Bonjour ! 👋
+
+### +232.9s turn result
+{
+  "subtype": "success",
+  "cost": 0.21957260999999997
+}
+
+### +238.9s inbound from claude.ai
+{
+  "type": "user",
+  "uuid": "0f2f666f-2ac6-4860-b449-68da5d5c1697",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "stop spike"
+    }
+  ],
+  "keys": [
+    "client_platform",
+    "message",
+    "server_received_wall_ms",
+    "trace_context",
+    "type",
+    "uuid"
+  ]
+}
+
+### +238.9s stopping
+stopped from claude.ai
