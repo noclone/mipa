@@ -43,6 +43,7 @@ To install a packaged version for daily use:
 
 ```sh
 task release          # build and package a version into ~/.local/share/mipa
+task ship             # push main, then release it (clean main only)
 task desktop:install  # activate it and install the launcher and icon (once)
 ```
 

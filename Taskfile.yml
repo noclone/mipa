@@ -95,6 +95,17 @@ tasks:
     cmds:
       - node scripts/release.ts
 
+  ship:
+    desc: Push main, then release the version it holds
+    preconditions:
+      - sh: test "$(git branch --show-current)" = main
+        msg: "task ship runs on main only"
+      - sh: test -z "$(git status --porcelain)"
+        msg: "Commit or drop the changes first: task ship releases what it pushes"
+    cmds:
+      - git push origin main
+      - task: release
+
   desktop:install:
     desc: Activate the packaged version if none is active, and install the launcher and the icon (once)
     cmds:
