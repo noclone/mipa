@@ -1311,6 +1311,24 @@ try {
       await worktreeNames(),
     );
     await shot('w12d-project-expanded');
+    const collapseAgain = await rectOf('.project-row .collapse-project');
+    await click(collapseAgain.cx, collapseAgain.cy);
+    await sleep(300);
+    check('the project is collapsed before creating a worktree', (await projectExpanded()) === 'false');
+    await core.call('worktree.create', {
+      parentId: projectId,
+      name: 'while collapsed',
+      base: null,
+      branch: { kind: 'new', name: null },
+      note: '',
+      runSetup: false,
+    });
+    await waitFor(
+      'creating a worktree expands its collapsed project',
+      `document.querySelector('.project-row .collapse-project')?.getAttribute('aria-expanded') === 'true' && [...document.querySelectorAll('.worktree .worktree-name')].some((n) => n.innerText === 'while collapsed')`,
+      20000,
+    );
+    await shot('w12e-expanded-by-creation');
 
     await clickText('.shortcuts .row', 'Settings');
     await waitFor('settings shown', `document.querySelector('.group-title') !== null`, 5000);

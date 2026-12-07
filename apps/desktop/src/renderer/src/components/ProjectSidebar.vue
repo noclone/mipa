@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import type { ConversationId, Group, GroupId, ProjectId, WorkspaceState, WorktreeCreation } from '@mipa/protocol';
+import type {
+  ConversationId,
+  Group,
+  GroupId,
+  Project,
+  ProjectId,
+  WorkspaceState,
+  WorktreeCreation,
+} from '@mipa/protocol';
 import { computed, shallowRef, useTemplateRef } from 'vue';
-import { projectBadge } from '../conversation/attention';
+import { collapsedProjectBadge, projectBadge } from '../conversation/attention';
 import { ongoingTree, waitingCount } from '../conversation/ongoing';
 import { useCore } from '../core/connection';
 import {
@@ -64,6 +72,11 @@ const attention = computed(
       ]),
     ),
 );
+
+const projectRowBadge = (project: Project) =>
+  collapsed.isCollapsed(projectCollapseKey(project.id))
+    ? collapsedProjectBadge(props.workspace, project, core.conversationStatuses.value)
+    : (attention.value.get(project.id) ?? null);
 
 const currentConversation = computed((): ConversationId | null => {
   const pane = commandTarget(props.workspace).pane;
@@ -374,7 +387,7 @@ const activate = (projectId: ProjectId): void => {
                     <span>{{ operationProject.label }}</span>
                   </span>
                 </span>
-                <AttentionBadge :reason="attention.get(project.id) ?? null" />
+                <AttentionBadge :reason="projectRowBadge(project)" />
               </button>
               <button
                 type="button"

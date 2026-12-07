@@ -27,7 +27,7 @@ import { CommandsKey, createCommands } from './keyboard/commands';
 import { installKeyboard } from './keyboard/dispatcher';
 import { createKeybindings, KeybindingsKey } from './keyboard/keybindings';
 import { CollapsedSectionsKey, createCollapsedSections, localCollapsedStorage } from './ui/collapsed-sections';
-import { installExpandOnWaiting } from './ui/expand-on-waiting';
+import { installExpandOnCreation, installExpandOnWaiting } from './ui/expand-on-waiting';
 import { createPaneDrag, PaneDragKey } from './ui/pane-drag';
 import { createPointerDrags, PointerDragsKey } from './ui/pointer-drag';
 import { createTabLabels, TabLabelsKey } from './ui/tab-labels';
@@ -90,6 +90,7 @@ provide(GraphStoreKey, graphs);
 onBeforeUnmount(installKeyboard({ core, ui, commands, keybindings }));
 onBeforeUnmount(installAgentNotifications(core, windowFocus, window.mipa.window));
 onBeforeUnmount(installExpandOnWaiting(core, collapsedSections));
+onBeforeUnmount(installExpandOnCreation(core, collapsedSections));
 
 const workspace = computed(() => core.workspace.value);
 const project = computed(() => (workspace.value === null ? null : activeProject(workspace.value)));

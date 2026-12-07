@@ -1,8 +1,8 @@
-import type { ConversationId, ConversationStatus, WorkspaceState } from '@mipa/protocol';
+import type { ConversationId, ConversationStatus, WorkspaceState, WorktreeCreation } from '@mipa/protocol';
 import { watch } from 'vue';
 import { attentionChanges } from '../conversation/attention';
 import type { CoreConnection } from '../core/connection';
-import { collapseKeysOfProject, conversationById } from '../core/selectors';
+import { collapseKeysOfProject, conversationById, projectCollapseKey } from '../core/selectors';
 import type { CollapsedSections } from './collapsed-sections';
 
 export const sectionsOfNewlyWaiting = (
@@ -17,11 +17,30 @@ export const sectionsOfNewlyWaiting = (
     }),
   );
 
+export const projectsOfNewCreations = (
+  previous: readonly WorktreeCreation[],
+  next: readonly WorktreeCreation[],
+): Set<string> => {
+  const known = new Set(previous.map((creation) => creation.id));
+  return new Set(
+    next.filter((creation) => !known.has(creation.id)).map((creation) => projectCollapseKey(creation.parentId)),
+  );
+};
+
 export const installExpandOnWaiting = (core: CoreConnection, collapsed: CollapsedSections): (() => void) => {
   let previous: ReadonlyMap<ConversationId, ConversationStatus> = core.conversationStatuses.value;
   return watch(core.conversationStatuses, (next) => {
     const state = core.workspace.value;
     const keys = state === null ? new Set<string>() : sectionsOfNewlyWaiting(state, previous, next);
+    previous = next;
+    collapsed.expand(keys);
+  });
+};
+
+export const installExpandOnCreation = (core: CoreConnection, collapsed: CollapsedSections): (() => void) => {
+  let previous: readonly WorktreeCreation[] = core.creations.value;
+  return watch(core.creations, (next) => {
+    const keys = projectsOfNewCreations(previous, next);
     previous = next;
     collapsed.expand(keys);
   });

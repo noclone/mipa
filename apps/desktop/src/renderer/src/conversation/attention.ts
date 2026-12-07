@@ -86,3 +86,20 @@ export const projectBadge = (
       .filter((conversation) => conversation.projectId === project.id)
       .map((conversation) => badgeOf(statuses.get(conversation.id))),
   );
+
+export const collapsedProjectBadge = (
+  state: WorkspaceState,
+  project: Project,
+  statuses: ReadonlyMap<ConversationId, ConversationStatus>,
+): BadgeReason | null => {
+  const ownIds = new Set(
+    state.projects
+      .filter((candidate) => candidate.id === project.id || candidate.worktree?.parentId === project.id)
+      .map((candidate) => candidate.id),
+  );
+  return strongest(
+    state.conversations
+      .filter((conversation) => ownIds.has(conversation.projectId))
+      .map((conversation) => badgeOf(statuses.get(conversation.id))),
+  );
+};

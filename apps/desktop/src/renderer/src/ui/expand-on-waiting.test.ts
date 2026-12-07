@@ -8,9 +8,11 @@ import {
   GroupId,
   ProjectId,
   type WorkspaceState,
+  type WorktreeCreation,
+  WorktreeCreationId,
 } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
-import { sectionsOfNewlyWaiting } from './expand-on-waiting';
+import { projectsOfNewCreations, sectionsOfNewlyWaiting } from './expand-on-waiting';
 
 const conversation = (conversationId: string, projectId: string): Conversation => ({
   id: ConversationId.parse(conversationId),
@@ -81,5 +83,23 @@ describe('sectionsOfNewlyWaiting', () => {
     const before = statuses({ ca: ['waiting', true], cb: ['running', false] });
     const after = statuses({ ca: ['waiting', true], cb: ['idle', true], cx: ['waiting', true] });
     expect(sectionsOfNewlyWaiting(state, before, after).size).toBe(0);
+  });
+});
+
+const creation = (creationId: string, parentId: string): WorktreeCreation => ({
+  id: WorktreeCreationId.parse(creationId),
+  parentId: ProjectId.parse(parentId),
+  name: creationId,
+  step: 'preparing',
+  error: null,
+});
+
+describe('projectsOfNewCreations', () => {
+  it('gives the projects that start creating a worktree, once', () => {
+    const before = [creation('x', 'a')];
+    const after = [creation('x', 'a'), creation('y', 'b')];
+    expect([...projectsOfNewCreations(before, after)]).toEqual(['project:b']);
+    expect(projectsOfNewCreations(after, after).size).toBe(0);
+    expect(projectsOfNewCreations(after, []).size).toBe(0);
   });
 });

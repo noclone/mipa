@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   attentionChanges,
   badgeOf,
+  collapsedProjectBadge,
   projectBadge,
   seenConversationIds,
   tabBadge,
@@ -292,6 +293,20 @@ describe('where attention shows', () => {
     expect(projectBadge(state, state.projects[0] as never, current)).toBe('waiting');
     expect(projectBadge(state, state.projects[1] as never, current)).toBe('finished');
     expect(projectBadge(state, state.projects[1] as never, new Map())).toBeNull();
+  });
+
+  it('marks a collapsed project with the most urgent reason of its own and its worktrees conversations', () => {
+    const [first, second] = state.projects;
+    if (first === undefined || second === undefined) {
+      throw new Error('missing projects');
+    }
+    const worktree = { ...second, worktree: { parentId: first.id, note: '', preserveBranch: false, createdAt: 1 } };
+    const withWorktree = { ...state, projects: [first, worktree] };
+    const finishedInWorktree = statuses({ d: current.get(id('d')) as ConversationStatus });
+    expect(projectBadge(withWorktree, first, finishedInWorktree)).toBeNull();
+    expect(collapsedProjectBadge(withWorktree, first, finishedInWorktree)).toBe('finished');
+    expect(collapsedProjectBadge(withWorktree, first, current)).toBe('waiting');
+    expect(collapsedProjectBadge(state, first, finishedInWorktree)).toBeNull();
   });
 
   it('sees notified conversations only when their pane is visible in the focused window', () => {
