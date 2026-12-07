@@ -1,0 +1,111 @@
+version: "3"
+
+tasks:
+  install:
+    desc: Install the dependencies
+    cmds:
+      - npm ci
+
+  dev:
+    desc: Run the development app with hot reload (renderer on port 5313), on the separate dev profile
+    env:
+      MIPA_PROFILE: dev
+    cmds:
+      - npm run dev
+
+  build:
+    desc: Build the app
+    cmds:
+      - npm run build
+
+  start:
+    desc: Build and run the development app, on the separate dev profile
+    deps: [build]
+    env:
+      MIPA_PROFILE: dev
+    cmds:
+      - npm run start -w @mipa/desktop
+
+  restart:
+    desc: Stop the dev core, then build and run the development app, so a rebuilt core takes effect
+    cmds:
+      - task: core:stop
+      - task: start
+
+  core:stop:
+    desc: Stop the dev core
+    env:
+      MIPA_PROFILE: dev
+    cmds:
+      - npm run core:stop
+
+  core:log:
+    desc: Follow the dev core log
+    cmds:
+      - tail -f "${XDG_STATE_HOME:-$HOME/.local/state}/mipa-dev/core.log"
+
+  lint:
+    desc: Lint with Biome and ESLint
+    cmds:
+      - npm run lint
+
+  fix:
+    desc: Apply the lint and format fixes
+    cmds:
+      - npm run lint:fix
+
+  typecheck:
+    desc: Type-check every package
+    cmds:
+      - npm run typecheck
+
+  test:
+    desc: Run the tests
+    cmds:
+      - npm test
+
+  check:
+    desc: Lint, type-check and test
+    cmds:
+      - task: lint
+      - task: typecheck
+      - task: test
+
+  e2e:
+    desc: "Build, then run one end-to-end phase in an isolated mipa (task e2e -- <phase>: remote, base, move, restart, clipboard, worktrees, groups, subgroups, hookenv, nvim, reminder, resume, palette, todo, codecopy, todoimages, question, scroll, agentsfinish, agenttree, lasttab, clear, onefolder, working, terminals, links, background, chrome, suggestion)"
+    preconditions:
+      - sh: test -n "{{.CLI_ARGS}}"
+        msg: "Name the phase: task e2e -- <phase> (remote, base, move, restart, clipboard, worktrees, groups, subgroups, hookenv, nvim, reminder, resume, palette, todo, codecopy, todoimages, question, scroll, agentsfinish, agenttree, lasttab, clear, onefolder, working, terminals, links, background, chrome, suggestion)"
+      - sh: command -v weston
+        msg: "The e2e phases run in a headless weston: install it (sudo apt install weston)"
+    cmds:
+      - task: build
+      - |
+        phase="{{.CLI_ARGS}}"
+        work=$(mktemp -d "$XDG_RUNTIME_DIR/mipa-e2e-XXXX")
+        runtime=$(mktemp -d "$XDG_RUNTIME_DIR/mipa-test-XXXX")
+        out="$HOME/Downloads/mipa-ui-shots/$phase-e2e"
+        rm -rf "${out:?}"
+        mkdir -p "$out" "$work/project" "$work/config" "$work/other"
+        REPO_ROOT="$PWD" timeout 900 node e2e/activity-check.mjs node_modules/electron/dist/electron apps/desktop \
+          "$runtime" "$work/state" "$work/user" "$out" "$work/project" "$work/config" "$work/other" "$phase" 2>&1 | tee "$out/log.txt"
+
+  release:
+    desc: Build and package a new version of mipa, and offer it as an update to the installed app
+    cmds:
+      - node scripts/release.ts
+
+  desktop:install:
+    desc: Activate the packaged version if none is active, and install the launcher and the icon (once)
+    cmds:
+      - sh scripts/install-desktop.sh
+
+  apparmor:installed-profile:
+    desc: Print the AppArmor profile that lets the installed mipa keep its sandbox
+    cmds:
+      - sh scripts/apparmor-installed-profile.sh
+
+  apparmor:profile:
+    desc: Print the AppArmor profile that lets the dev Electron binary keep its sandbox
+    cmds:
+      - sh scripts/apparmor-profile.sh

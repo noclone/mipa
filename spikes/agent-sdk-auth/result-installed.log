@@ -1,0 +1,53 @@
+variant: installed
+ANTHROPIC_API_KEY set: false
+{
+  "label": "turn-1",
+  "init": {
+    "apiKeySource": "none",
+    "claudeCodeVersion": "2.1.335",
+    "model": "claude-haiku-5-5",
+    "permissionMode": "default",
+    "sessionId": "4122bb8c-8d3a-4d88-a2be-82592035c4f8"
+  },
+  "textDeltas": 4,
+  "toolUses": [
+    "Write"
+  ],
+  "permissionRequests": [
+    {
+      "toolName": "Write",
+      "input": {
+        "file_path": "/home/me/dev/mipa/spikes/agent-sdk-auth/workdir/hello.txt",
+        "content": "hi"
+      }
+    }
+  ],
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "Created `hello.txt` containing `hi` in the workdir.",
+    "totalCostUsd": 0.00441683,
+    "numTurns": 2
+  }
+}
+hello.txt: "hi"
+{
+  "label": "turn-2-resumed",
+  "init": {
+    "apiKeySource": "none",
+    "claudeCodeVersion": "2.1.335",
+    "model": "claude-haiku-5-5",
+    "permissionMode": "default",
+    "sessionId": "4122bb8c-8d3a-4d88-a2be-82592035c4f8"
+  },
+  "textDeltas": 1,
+  "toolUses": [],
+  "permissionRequests": [],
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "hello.txt",
+    "totalCostUsd": 0.00471725,
+    "numTurns": 1
+  }
+}

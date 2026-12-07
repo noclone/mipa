@@ -1,0 +1,6 @@
+node_modules/
+out/
+dist/
+*.tsbuildinfo
+!apps/desktop/build/
+apps/desktop/build/version.txt

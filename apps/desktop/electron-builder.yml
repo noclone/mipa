@@ -1,0 +1,23 @@
+appId: dev.mipa.desktop
+productName: mipa
+executableName: mipa
+asar: false
+npmRebuild: false
+directories:
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/**"
+extraResources:
+  - from: build/icons/512x512.png
+    to: icon.png
+  - from: build/version.txt
+    to: version.txt
+extraMetadata:
+  name: mipa
+  desktopName: mipa.desktop
+linux:
+  target: dir
+  icon: build/icons
+  category: Development

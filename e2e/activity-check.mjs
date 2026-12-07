@@ -1,0 +1,2953 @@
+import { execSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+
+const [electron, appDir, runtimeBase, stateBase, userData, outDir, projectDir, configHome, otherDir, phase] =
+  process.argv.slice(2);
+const socketPath = path.join(runtimeBase, 'mipa', 'core.sock');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+fs.mkdirSync(outDir, { recursive: true });
+
+const compositorSocket = 'wayland-e2e';
+const westonLog = path.join(outDir, 'weston.log');
+const { WAYLAND_DISPLAY: _wayland, DISPLAY: _display, ...baseEnv } = process.env;
+const weston = spawn(
+  'weston',
+  [
+    '--backend=headless',
+    `--socket=${compositorSocket}`,
+    '--width=1920',
+    '--height=1080',
+    '--idle-time=0',
+    '--xwayland',
+    `--log=${westonLog}`,
+  ],
+  { env: { ...baseEnv, XDG_RUNTIME_DIR: runtimeBase }, stdio: 'ignore' },
+);
+let app = null;
+const stopCompositor = () => weston.exitCode === null && weston.kill();
+process.on('exit', () => {
+  app?.kill();
+  stopCompositor();
+});
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
+const xDisplay = await (async () => {
+  for (let i = 0; i < 100; i++) {
+    await sleep(100);
+    if (weston.exitCode !== null) break;
+    const log = fs.existsSync(westonLog) ? fs.readFileSync(westonLog, 'utf8') : '';
+    const listening = log.match(/xserver listening on display (:\d+)/);
+    if (listening && fs.existsSync(path.join(runtimeBase, compositorSocket))) return listening[1];
+  }
+  stopCompositor();
+  throw new Error(`weston did not start, see ${westonLog}`);
+})();
+const { MIPA_CLIPBOARD_INBOX: _inbox, ...clipboardEnv } = { ...baseEnv, DISPLAY: xDisplay };
+
+const fakeBin = path.join(runtimeBase, 'fake-bin');
+const openedUrlsFile = path.join(runtimeBase, 'opened-urls.txt');
+fs.mkdirSync(fakeBin, { recursive: true });
+fs.writeFileSync(
+  path.join(fakeBin, 'xdg-open'),
+  `#!/bin/sh\nprintf '%s\\n' "$1" >> ${JSON.stringify(openedUrlsFile)}\n`,
+  { mode: 0o755 },
+);
+const openedUrls = () =>
+  fs.existsSync(openedUrlsFile) ? fs.readFileSync(openedUrlsFile, 'utf8').split('\n').filter(Boolean) : [];
+
+app = spawn(electron, [appDir, '--remote-debugging-port=0', `--user-data-dir=${userData}`], {
+  env: {
+    ...baseEnv,
+    PATH: `${fakeBin}:${baseEnv.PATH ?? ''}`,
+    XDG_RUNTIME_DIR: runtimeBase,
+    XDG_STATE_HOME: stateBase,
+    XDG_CONFIG_HOME: configHome,
+    WAYLAND_DISPLAY: compositorSocket,
+    DISPLAY: xDisplay,
+  },
+  stdio: ['ignore', 'ignore', 'pipe'],
+});
+let appErr = '';
+app.stderr.on('data', (d) => (appErr += d));
+
+let target = null;
+for (let i = 0; i < 100 && !target; i++) {
+  await sleep(200);
+  try {
+    const port = appErr.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//)?.[1];
+    if (!port) continue;
+    target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page');
+  } catch {}
+}
+if (!target) throw new Error('no page');
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r));
+let id = 0;
+ws.addEventListener('message', (e) => {
+  const m = JSON.parse(e.data);
+  if (m.method === 'Runtime.consoleAPICalled') console.log('CONSOLE', m.params.args.map((a) => a.value).join(' '));
+});
+const cdp = (method, params = {}) =>
+  new Promise((resolve) => {
+    const my = ++id;
+    const on = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id === my) {
+        ws.removeEventListener('message', on);
+        resolve(m.result);
+      }
+    };
+    ws.addEventListener('message', on);
+    ws.send(JSON.stringify({ id: my, method, params }));
+  });
+const evaluate = async (expression) =>
+  (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
+const shot = async (name) => {
+  await sleep(300);
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(outDir, `${name}.png`), Buffer.from(data, 'base64'));
+  console.log('SHOT', name);
+};
+
+const coreSession = async () => {
+  const socket = net.createConnection(socketPath);
+  socket.setEncoding('utf8');
+  let buffer = '';
+  let state = null;
+  const waiting = new Map();
+  let next = 1;
+  socket.on('data', (chunk) => {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      const m = JSON.parse(line);
+      if (m.kind === 'hello') state = m.workspace;
+      if ((m.kind === 'result' || m.kind === 'error') && waiting.has(m.id)) {
+        waiting.get(m.id)(m);
+        waiting.delete(m.id);
+      }
+    }
+  });
+  await new Promise((r) => socket.once('connect', r));
+  await sleep(100);
+  return {
+    state: () => state,
+    call: (method, params) =>
+      new Promise((resolve, reject) => {
+        const rid = next++;
+        waiting.set(rid, (m) => (m.kind === 'result' ? resolve(m.result) : reject(new Error(JSON.stringify(m.error)))));
+        socket.write(`${JSON.stringify({ kind: 'request', id: rid, method, params })}\n`);
+      }),
+    close: () => socket.destroy(),
+  };
+};
+const freshState = async () => {
+  const session = await coreSession();
+  const state = session.state();
+  session.close();
+  return state;
+};
+const corePid = () => Number(fs.readFileSync(path.join(runtimeBase, 'mipa', 'core.pid'), 'utf8'));
+
+const VK = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+const chord = async ({ key, code, alt = false, shift = false, ctrl = false }) => {
+  const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0);
+  const vk =
+    VK[key] ?? (code.startsWith('Key') ? code.charCodeAt(3) : code.startsWith('Digit') ? code.charCodeAt(5) : 0);
+  const text = alt || ctrl ? undefined : key.length === 1 ? key : key === 'Enter' ? '\r' : undefined;
+  await cdp('Input.dispatchKeyEvent', {
+    type: text === undefined ? 'rawKeyDown' : 'keyDown',
+    modifiers,
+    key,
+    code,
+    windowsVirtualKeyCode: vk,
+    text,
+  });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', modifiers, key, code, windowsVirtualKeyCode: vk });
+  await sleep(250);
+};
+const alt = (key, code, extra = {}) => chord({ key, code, alt: true, ...extra });
+const typeText = async (text) => {
+  for (const char of text) {
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: char, text: char });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: char });
+  }
+  await sleep(150);
+};
+const project = async () => (await freshState()).projects[0];
+const activeTabOf = (p) => p.tabs.find((t) => t.id === p.activeTabId);
+const panesOf = (node) => (node.kind === 'pane' ? [node] : node.children.flatMap(panesOf));
+const check = (label, ok, detail = '') => console.log(ok ? 'OK' : 'FAIL', label, ok ? '' : detail);
+const mouse = async (type, x, y, button = 'left', buttons = 0) =>
+  cdp('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+const click = async (x, y, button = 'left') => {
+  await mouse('mouseMoved', x, y);
+  await mouse('mousePressed', x, y, button, button === 'left' ? 1 : 2);
+  await mouse('mouseReleased', x, y, button, 0);
+  await sleep(250);
+};
+const rectOf = (selector) =>
+  evaluate(
+    `(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 } : null; })()`,
+  );
+const clickMenuItem = async (label) => {
+  const r = await evaluate(
+    `(() => { const b = [...document.querySelectorAll('[role=menuitem]')].find((x) => x.innerText.includes(${JSON.stringify(label)})); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+  );
+  if (r === null) throw new Error(`no menu item ${label}`);
+  await click(r.x, r.y);
+  await sleep(300);
+};
+
+const waitFor = async (label, expression, timeout = 60000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await evaluate(expression);
+    if (value) {
+      console.log('OK', label);
+      return value;
+    }
+    await sleep(250);
+  }
+  console.log('FAIL', label);
+  return null;
+};
+const sendPrompt = async (text) => {
+  await evaluate(`document.querySelector('.composer .input')?.focus()`);
+  await typeText(text);
+  await chord({ key: 'Enter', code: 'Enter' });
+};
+
+const clickText = async (selector, text) => {
+  const r = await evaluate(
+    `(() => { const b = [...document.querySelectorAll(${JSON.stringify(selector)})].find((x) => x.innerText.trim().startsWith(${JSON.stringify(text)})); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+  );
+  if (r === null) throw new Error(`nothing to click: ${selector} ${text}`);
+  await click(r.x, r.y);
+};
+
+const busy = () => evaluate(`document.querySelector('.status .stop') !== null`);
+const waitIdle = async (label, timeout = 180000) => {
+  const deadline = Date.now() + timeout;
+  await sleep(1500);
+  while (Date.now() < deadline) {
+    const allow = await rectOf('.permission.pending button.primary');
+    if (allow !== null) await click(allow.cx, allow.cy);
+    if (!(await busy())) {
+      console.log('OK', label);
+      return true;
+    }
+    await sleep(400);
+  }
+  console.log('FAIL', label);
+  return false;
+};
+
+try {
+  await sleep(1500);
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await cdp('Runtime.enable');
+  const core = await coreSession();
+  if (phase === 'remote') {
+    const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const writeIn = (dir, relative, text) => fs.writeFileSync(path.join(dir, relative), text);
+    const remoteDir = path.join(otherDir, 'remote-e2e.git');
+    const otherClone = path.join(otherDir, 'other-e2e');
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+    fs.rmSync(otherClone, { recursive: true, force: true });
+    run(`git init -q --bare -b main ${remoteDir}`, otherDir);
+    run('git init -q -b main');
+    run('git config user.name Ada && git config user.email ada@example.com');
+    writeIn(projectDir, 'a.txt', 'a\n');
+    run('git add -A && git commit -q -m "Initial commit"');
+    run(`git remote add origin ${remoteDir}`);
+    const localCommit = (file, text, message) => {
+      writeIn(projectDir, file, text);
+      run(`git add -A && git commit -q -m "${message}"`);
+    };
+    const otherCommit = (file, text, message) => {
+      writeIn(otherClone, file, text);
+      run(`git add -A && git commit -q -m "${message}" && git push -q`, otherClone);
+    };
+    const rev = (ref, cwd = projectDir) => run(`git rev-parse ${ref}`, cwd).trim();
+    const primaryOf = () =>
+      evaluate(
+        `(() => { const b = document.querySelector('.source-control .primary'); return b ? { label: b.innerText.trim(), title: b.title, disabled: b.disabled } : null; })()`,
+      );
+    const waitPrimary = async (label, title) => {
+      const ok = await waitFor(
+        `primary is ${label}${title ? ` (${title})` : ''}`,
+        `(() => { const b = document.querySelector('.source-control .primary'); return b?.innerText.trim() === ${JSON.stringify(label)}${title ? ` && b.title === ${JSON.stringify(title)}` : ''}; })()`,
+        15000,
+      );
+      if (!ok) console.log('INFO primary', JSON.stringify(await primaryOf()));
+    };
+    const clickPrimary = async () => {
+      const r = await rectOf('.source-control .primary');
+      await click(r.cx, r.cy);
+    };
+    const openActions = async () => {
+      const r = await rectOf('.source-control .more');
+      await click(r.cx, r.cy);
+      await sleep(300);
+      return evaluate(
+        `[...document.querySelectorAll('[role=menu] .item')].map((i) => i.innerText.replace(/\\s+/g, ' ').trim())`,
+      );
+    };
+    const openPicker = async () => {
+      const r = await rectOf('.source-control .branch-trigger');
+      await click(r.cx, r.cy);
+      await sleep(500);
+    };
+    const pickerRows = () =>
+      evaluate(
+        `[...document.querySelectorAll('.popover .row')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim() + (r.dataset.disabled === 'true' ? ' (disabled)' : ''))`,
+      );
+    const branch = () => run('git symbolic-ref --short HEAD').trim();
+
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    await alt('g', 'KeyG');
+    await waitFor('source control shown', `document.querySelector('.source-control .primary') !== null`, 8000);
+    await chord({ key: 'Escape', code: 'Escape' });
+
+    await waitPrimary('Publish Branch', 'Publish this branch to origin');
+    await shot('r1-publish');
+    const unpublishedMenu = await openActions();
+    check(
+      'menu without upstream like Orca',
+      JSON.stringify(unpublishedMenu) === '["Push","Force Push","Fetch"]',
+      JSON.stringify(unpublishedMenu),
+    );
+    check(
+      'menu has a separator after Push',
+      await evaluate(`document.querySelector('[role=menu] .item + hr.separator') !== null`),
+    );
+    await shot('r2-menu-unpublished');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check(
+      'published main to the remote with an upstream',
+      rev('main', remoteDir) === rev('HEAD') && run('git rev-parse --abbrev-ref main@{u}').trim() === 'origin/main',
+    );
+    run(`git clone -q ${remoteDir} ${otherClone}`, otherDir);
+    run('git config user.name Bob && git config user.email bob@example.com', otherClone);
+
+    localCommit('b.txt', 'b\n', 'Local work');
+    await waitPrimary('Push', 'Push 1 commit');
+    const aheadMenu = await openActions();
+    check(
+      'ahead menu like Orca',
+      JSON.stringify(aheadMenu) === '["Sync ↓0 ↑1","Force Push ↑1","Fetch"]',
+      JSON.stringify(aheadMenu),
+    );
+    await shot('r3-menu-ahead');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check('pushed', rev('main', remoteDir) === rev('HEAD'));
+
+    run('git pull -q', otherClone);
+    otherCommit('c.txt', 'c\n', 'Remote work');
+    await openActions();
+    await clickMenuItem('Fetch');
+    await waitPrimary('Pull', 'Pull 1 commit');
+    const behindMenu = await openActions();
+    check(
+      'behind menu like Orca',
+      JSON.stringify(behindMenu) === '["Sync ↓1 ↑0","Fast-forward ↓1","Force Push Replaces ↓1","Fetch"]',
+      JSON.stringify(behindMenu),
+    );
+    await shot('r4-menu-behind');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check('pulled', rev('HEAD') === rev('main', remoteDir));
+
+    localCommit('d.txt', 'd\n', 'Local again');
+    run('git pull -q', otherClone);
+    otherCommit('e.txt', 'e\n', 'Remote again');
+    await openActions();
+    await clickMenuItem('Fetch');
+    await waitPrimary('Sync', 'Pull 1, push 1');
+    await shot('r5-sync');
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check(
+      'synced both ways',
+      rev('HEAD') === rev('main', remoteDir) && run('git log --format=%s -3').includes('Remote again'),
+    );
+
+    localCommit('f.txt', 'f\n', 'To amend');
+    await waitPrimary('Push', 'Push 1 commit');
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    run('git commit -q --amend -m "Amended"');
+    await waitPrimary('Force Push');
+    console.log('INFO force title', JSON.stringify(await primaryOf()));
+    await shot('r6-force-push');
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check('force pushed with lease', rev('main', remoteDir) === rev('HEAD'));
+
+    run('git pull -q --no-rebase', otherClone);
+    otherCommit('g.txt', 'g\n', 'Remote moved');
+    localCommit('h.txt', 'h\n', 'Unaware');
+    await waitPrimary('Push', 'Push 1 commit');
+    await clickPrimary();
+    await waitFor(
+      'rejected push explained',
+      `document.querySelector('.source-control .remote-failure')?.innerText.trim() === 'Push rejected — remote has changes. Pull first, then try again.'`,
+      15000,
+    );
+    check(
+      'error toast shown',
+      (await evaluate(`[...document.querySelectorAll('.toast .title')].map((t) => t.innerText).join('|')`)).includes(
+        'Push rejected',
+      ),
+    );
+    await waitPrimary('Sync', 'Pull 1, push 1');
+    await shot('r7-rejected');
+    await clickPrimary();
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check(
+      'inline error cleared by the next action',
+      await evaluate(`document.querySelector('.source-control .remote-failure') === null`),
+    );
+
+    writeIn(projectDir, 'i.txt', 'i\n');
+    await waitPrimary('Stage All', 'Stage all changes');
+    await clickPrimary();
+    await waitFor('staged', `document.querySelector('[role=tree][aria-label="Staged Changes"]') !== null`, 8000);
+    await evaluate(`document.querySelector('.source-control .message').focus()`);
+    await typeText('Commit and push');
+    const stagedMenu = await openActions();
+    console.log('INFO staged menu', JSON.stringify(stagedMenu));
+    check(
+      'Commit & Push offered',
+      stagedMenu.includes('Commit & Push') && stagedMenu.includes('Commit & Sync'),
+      JSON.stringify(stagedMenu),
+    );
+    await clickMenuItem('Commit & Push');
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+    check('committed and pushed', run('git log -1 --format=%s', remoteDir).trim() === 'Commit and push');
+
+    await openPicker();
+    await typeText('feature');
+    await sleep(500);
+    const createRows = await pickerRows();
+    check(
+      'create row offered',
+      JSON.stringify(createRows) === '["main (disabled)","Create branch feature from main"]',
+      JSON.stringify(createRows),
+    );
+    await shot('r8-picker-create');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor(
+      'switched to feature',
+      `document.querySelector('.source-control .branch-trigger')?.innerText.trim() === 'feature'`,
+      8000,
+    );
+    check(
+      'feature created without tracking',
+      branch() === 'feature' && run('git config --get branch.feature.merge || true').trim() === '',
+    );
+    await waitPrimary('Publish Branch');
+
+    writeIn(projectDir, 'dirty.txt', 'dirty\n');
+    await waitPrimary('Stage All');
+    await openPicker();
+    await sleep(500);
+    const banner = await evaluate(`document.querySelector('.popover .banner')?.innerText.trim() ?? null`);
+    check(
+      'dirty banner',
+      banner === 'Commit or discard 1 changed file before switching branches.',
+      JSON.stringify(banner),
+    );
+    const dirtyRows = await pickerRows();
+    check(
+      'main disabled while dirty',
+      dirtyRows.length === 2 && dirtyRows[0] === 'feature (disabled)' && /^main \S.* \(disabled\)$/.test(dirtyRows[1]),
+      JSON.stringify(dirtyRows),
+    );
+    await shot('r9-picker-dirty');
+    await chord({ key: 'Escape', code: 'Escape' });
+    fs.rmSync(path.join(projectDir, 'dirty.txt'));
+
+    run('git checkout -q -b shared && git push -q -u origin shared', otherClone);
+    await waitPrimary('Publish Branch');
+    await openActions();
+    await clickMenuItem('Fetch');
+    await sleep(1000);
+    await openPicker();
+    await typeText('shared');
+    await sleep(800);
+    const remoteRows = await pickerRows();
+    console.log('INFO remote rows', JSON.stringify(remoteRows));
+    check('remote branch listed', remoteRows.includes('origin/shared remote'), JSON.stringify(remoteRows));
+    await shot('r10-picker-remote');
+    await clickText('.popover .row', 'origin/shared');
+    await waitFor(
+      'switched to shared',
+      `document.querySelector('.source-control .branch-trigger')?.innerText.trim() === 'shared'`,
+      8000,
+    );
+    check('shared tracks origin/shared', run('git rev-parse --abbrev-ref shared@{u}').trim() === 'origin/shared');
+    await waitPrimary('Commit', 'Nothing to commit. Branch is up to date.');
+
+    await openPicker();
+    const localRows = await pickerRows();
+    console.log('INFO local rows', JSON.stringify(localRows));
+    await clickText('.popover .row', 'main');
+    await waitFor(
+      'switched back to main',
+      `document.querySelector('.source-control .branch-trigger')?.innerText.trim() === 'main'`,
+      8000,
+    );
+    check('on main', branch() === 'main');
+    await shot('r11-back-on-main');
+  } else if (phase === 'base') {
+    const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const writeIn = (dir, relative, text) => fs.writeFileSync(path.join(dir, relative), text);
+    const remoteDir = path.join(otherDir, 'remote-base.git');
+    const otherClone = path.join(otherDir, 'other-base');
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+    fs.rmSync(otherClone, { recursive: true, force: true });
+    run(`git init -q --bare -b main ${remoteDir}`, otherDir);
+    run('git init -q -b main');
+    run('git config user.name Ada && git config user.email ada@example.com');
+    writeIn(projectDir, 'a.txt', 'a\n');
+    run('git add -A && git commit -q -m "Initial commit"');
+    run(`git remote add origin ${remoteDir} && git push -q -u origin main && git remote set-head origin main`);
+    run(`git clone -q ${remoteDir} ${otherClone}`, otherDir);
+    run('git config user.name Bob && git config user.email bob@example.com', otherClone);
+    run('git checkout -q -b feature');
+    writeIn(projectDir, 'b.txt', 'b\nb\n');
+    run('git add -A && git commit -q -m "Add b"');
+    writeIn(projectDir, 'c.test.ts', 'it\n');
+    run('git add -A && git commit -q -m "Add c test"');
+    writeIn(otherClone, 'd.txt', 'd\n');
+    run('git add -A && git commit -q -m "Main moved" && git push -q', otherClone);
+    run('git fetch -q');
+    const rev = (ref, cwd = projectDir) => run(`git rev-parse ${ref}`, cwd).trim();
+    const texts = (selector) =>
+      evaluate(
+        `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())`,
+      );
+    const sectionNames = () => texts('[aria-label="Source control"] .sections .section .section-title');
+    const clickRow = async (name) => {
+      const r = await evaluate(
+        `(() => { const row = [...document.querySelectorAll('.sections .row')].find((x) => x.querySelector('.file-name')?.innerText.trim() === ${JSON.stringify(name)}); const b = row?.getBoundingClientRect(); return b ? { x: b.x + 60, y: b.y + b.height / 2 } : null; })()`,
+      );
+      if (r === null) throw new Error(`no row ${name}`);
+      await click(r.x, r.y);
+      await sleep(600);
+    };
+    const openScope = async () => {
+      const r = await rectOf('.source-control .scope');
+      await click(r.cx, r.cy);
+      await sleep(800);
+    };
+    const openMore = async () => {
+      const r = await rectOf('.source-control [aria-label="More source control actions"]');
+      await click(r.cx, r.cy);
+      await sleep(300);
+    };
+    const openActions = async () => {
+      const r = await rectOf('.source-control .more');
+      await click(r.cx, r.cy);
+      await sleep(300);
+      return evaluate(
+        `[...document.querySelectorAll('[role=menu] .item')].map((i) => i.innerText.replace(/\\s+/g, ' ').trim())`,
+      );
+    };
+
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    await alt('g', 'KeyG');
+    await waitFor('source control shown', `document.querySelector('.source-control .primary') !== null`, 8000);
+    await chord({ key: 'Escape', code: 'Escape' });
+
+    await waitFor(
+      'compare chips shown',
+      `[...document.querySelectorAll('.source-control .chip')].map((c) => c.innerText).join(' ') === '↑2 ↓1'`,
+      15000,
+    );
+    check(
+      'chip titles',
+      JSON.stringify(await evaluate(`[...document.querySelectorAll('.source-control .chip')].map((c) => c.title)`)) ===
+        '["2 commits ahead of origin/main","1 commit behind origin/main"]',
+    );
+    check(
+      'totals against the merge base',
+      (await evaluate(
+        `document.querySelector('.source-control .head .totals')?.innerText.replace(/\\s+/g, ' ').trim()`,
+      )) === '+3',
+    );
+    check(
+      'Committed on Branch listed',
+      JSON.stringify(await sectionNames()) === '["Committed on Branch 2"]',
+      JSON.stringify(await sectionNames()),
+    );
+    check(
+      'branch section tooltip',
+      (await evaluate(`[...document.querySelectorAll('.section-title')].at(-1)?.title`)) ===
+        '2 files changed vs origin/main',
+    );
+    const totalsRect = await rectOf('.source-control .head .totals');
+    await mouse('mouseMoved', totalsRect.cx, totalsRect.cy);
+    await sleep(600);
+    console.log('INFO breakdown', JSON.stringify(await texts('.source-control .card-row')));
+    check(
+      'breakdown splits tests',
+      JSON.stringify(await texts('.source-control .card-row')) === '["Source +2 -0","Tests +1 -0"]',
+      JSON.stringify(await texts('.source-control .card-row')),
+    );
+    await shot('b1-branch-compare');
+    await mouse('mouseMoved', 5, 5);
+
+    await clickRow('b.txt');
+    await waitFor(
+      'branch diff tab',
+      `document.querySelector('.tab.active')?.innerText.includes('b.txt (branch diff)') === true`,
+      8000,
+    );
+    await shot('b2-branch-diff');
+    await clickText('.source-control .view-all', 'View all');
+    await waitFor(
+      'branch changes tab',
+      `document.querySelector('.tab.active')?.innerText.includes('Branch Changes (origin/main)') === true`,
+      8000,
+    );
+    await shot('b3-branch-changes');
+
+    await openScope();
+    const scopeItems = await texts('[role=menu] .item');
+    console.log('INFO scope menu', JSON.stringify(scopeItems));
+    check(
+      'scope menu like Orca',
+      JSON.stringify(scopeItems) ===
+        '["Compare to origin/main","All changes 2 files · 2 commits","Uncommitted None","Add c test ' +
+          rev('HEAD').slice(0, 7) +
+          ' · Ada · this minute","Add b ' +
+          rev('HEAD~1').slice(0, 7) +
+          ' · Ada · this minute","Older history in Git Graph"]',
+      JSON.stringify(scopeItems),
+    );
+    check(
+      'branch commits heading',
+      (await evaluate(`document.querySelector('[role=menu] .heading')?.innerText`)) === 'Commits on this branch',
+    );
+    await shot('b4-scope-menu');
+    await clickText('[role=menu] .item', 'Add b');
+    await waitFor(
+      'commit scope shows its files',
+      `document.querySelector('.source-control .scope-label')?.innerText === 'Add b' && [...document.querySelectorAll('.sections .file-name')].map((f) => f.innerText).join(',') === 'b.txt'`,
+      8000,
+    );
+    check(
+      'commit scope has a single Files section',
+      JSON.stringify(await sectionNames()) === '["Files 1"]',
+      JSON.stringify(await sectionNames()),
+    );
+    await shot('b5-commit-scope');
+    await clickText('.source-control .scope-clear', '');
+    await waitFor(
+      'back to all changes',
+      `document.querySelector('.source-control .scope-label')?.innerText === 'All changes'`,
+      5000,
+    );
+    await openScope();
+    await clickText('[role=menu] .item', 'Uncommitted');
+    await waitFor(
+      'uncommitted empty text',
+      `document.querySelector('.source-control .empty-small')?.innerText.trim() === 'No uncommitted changes.'`,
+      5000,
+    );
+    await clickText('.source-control .scope-clear', '');
+
+    await openMore();
+    check(
+      'more menu like Orca',
+      JSON.stringify(await texts('[role=menu] [role=menuitem]')) ===
+        '["Graph","Change Base Ref…","Refresh branch compare"]',
+      JSON.stringify(await texts('[role=menu] [role=menuitem]')),
+    );
+    await clickMenuItem('Change Base Ref');
+    await waitFor('base dialog', `document.querySelector('.dialog .title')?.innerText === 'Change Base Ref'`, 5000);
+    check(
+      'following primary',
+      (await evaluate(`[...document.querySelectorAll('.dialog .hint')].map((h) => h.innerText).join('|')`)) ===
+        'Following primary branch (origin/main)',
+    );
+    await typeText('ma');
+    await waitFor('base results', `document.querySelectorAll('.dialog .result').length >= 2`, 5000);
+    const results = await texts('.dialog .result');
+    console.log('INFO base results', JSON.stringify(results));
+    check(
+      'local and remote branches, current marked',
+      results.includes('main') && results.includes('origin/main CURRENT'),
+      JSON.stringify(results),
+    );
+    await shot('b6-base-dialog');
+    await clickText('.dialog .result', 'main');
+    await waitFor(
+      'pinned to local main',
+      `[...document.querySelectorAll('.source-control .chip')].map((c) => c.innerText).join(' ') === '↑2'`,
+      15000,
+    );
+    check(
+      'pin saved in the workspace',
+      (await project()).baseRef === 'refs/heads/main',
+      JSON.stringify((await project()).baseRef),
+    );
+    await openMore();
+    await clickMenuItem('Change Base Ref');
+    await waitFor(
+      'pinned status',
+      `[...document.querySelectorAll('.dialog .hint')].some((h) => h.innerText === 'Pinned for this repo')`,
+      5000,
+    );
+    await clickText('.dialog .outline', 'Use Primary');
+    await waitFor(
+      'back on origin/main',
+      `[...document.querySelectorAll('.source-control .chip')].map((c) => c.innerText).join(' ') === '↑2 ↓1'`,
+      15000,
+    );
+    check('pin cleared', (await project()).baseRef === null);
+
+    await core.call('project.setBaseRef', { projectId, baseRef: 'origin/nope' });
+    await waitFor(
+      'compare error card',
+      `document.querySelector('.compare-error')?.innerText.includes('Base ref origin/nope could not be resolved in this repository.') === true`,
+      15000,
+    );
+    check(
+      'error card offers Change Base Ref and Retry',
+      JSON.stringify(await texts('.compare-error .outline-small')) === '["Change Base Ref","Retry"]',
+      JSON.stringify(await texts('.compare-error .outline-small')),
+    );
+    await shot('b7-compare-error');
+    await core.call('project.setBaseRef', { projectId, baseRef: null });
+    await waitFor(
+      'compare back',
+      `[...document.querySelectorAll('.source-control .chip')].map((c) => c.innerText).join(' ') === '↑2 ↓1'`,
+      15000,
+    );
+
+    const rebaseMenu = await openActions();
+    console.log('INFO actions with base', JSON.stringify(rebaseMenu));
+    check(
+      'rebase offered with its count',
+      rebaseMenu.includes('Rebase onto origin/main ↓1'),
+      JSON.stringify(rebaseMenu),
+    );
+    await shot('b8-rebase-item');
+    await clickMenuItem('Rebase onto origin/main');
+    await waitFor(
+      'rebased onto origin/main',
+      `[...document.querySelectorAll('.source-control .chip')].map((c) => c.innerText).join(' ') === '↑2'`,
+      15000,
+    );
+    check(
+      'history replayed on the base',
+      rev('HEAD~2') === rev('origin/main') && rev('origin/main') === rev('main', remoteDir),
+    );
+
+    run('git checkout -q main && git merge -q --ff-only origin/main');
+    await waitFor(
+      'nothing ahead',
+      `document.querySelector('.nothing')?.innerText.replace(/\\s+/g, ' ').trim() === 'No changes Nothing ahead of origin/main'`,
+      15000,
+    );
+    check(
+      'message box hidden like Orca',
+      await evaluate(`document.querySelector('.source-control .message') === null`),
+    );
+    await shot('b9-nothing-ahead');
+    run('git checkout -q feature');
+  } else if (phase === 'move') {
+    const targetDir = path.join(otherDir, 'move-target');
+    fs.rmSync(targetDir, { recursive: true, force: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+    const os = await import('node:os');
+    const sessionsRoot = path.join(os.homedir(), '.claude', 'projects');
+    const sessionFiles = (sessionId) =>
+      fs.existsSync(sessionsRoot)
+        ? fs
+            .readdirSync(sessionsRoot)
+            .filter((dir) => fs.existsSync(path.join(sessionsRoot, dir, `${sessionId}.jsonl`)))
+        : [];
+    const conversationOf = async (id) => (await freshState()).conversations.find((c) => c.id === id);
+    const visibleAssistant = () =>
+      evaluate(
+        `[...document.querySelectorAll('.conversation .assistant, .items .assistant')].map((a) => a.innerText.trim())`,
+      );
+    const notices = () => evaluate(`[...document.querySelectorAll('.items .notice')].map((n) => n.innerText.trim())`);
+
+    const source = await core.call('project.add', { rootPath: projectDir, name: 'scratch' });
+    const target = await core.call('project.add', { rootPath: targetDir, name: 'new-project' });
+    await core.call('project.activate', { projectId: source.projectId });
+    await sleep(800);
+    const sourceProject = (await freshState()).projects.find((p) => p.id === source.projectId);
+    const paneId = panesOf(activeTabOf(sourceProject).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+
+    await sendPrompt('Remember this code word for later: PELICAN-42. Reply with just OK.');
+    await waitIdle('first reply done');
+    const before = await conversationOf(conversationId);
+    console.log('INFO first reply', JSON.stringify(await visibleAssistant()));
+    console.log(
+      'INFO session',
+      before.providerSessionId,
+      'cwd',
+      before.cwd,
+      'files in',
+      JSON.stringify(sessionFiles(before.providerSessionId)),
+    );
+    check(
+      'session started in the scratch folder',
+      before.providerSessionId !== null && before.cwd === projectDir,
+      JSON.stringify(before),
+    );
+    await shot('m1-before-move');
+
+    const moved = await core.call('conversation.move', { conversationId, projectId: target.projectId });
+    console.log('INFO moved', JSON.stringify(moved));
+    await sleep(800);
+    const after = await conversationOf(conversationId);
+    check(
+      'conversation now belongs to the new project',
+      after.projectId === target.projectId && after.cwd === targetDir,
+      JSON.stringify(after),
+    );
+    check('new project active', (await freshState()).activeProjectId === target.projectId);
+    await waitFor('composer shown in the new project', `document.querySelector('.composer .input') !== null`, 15000);
+    check(
+      'history still shown after the move',
+      (await visibleAssistant()).length >= 1,
+      JSON.stringify(await visibleAssistant()),
+    );
+    await shot('m2-after-move');
+
+    await sendPrompt('What was the code word I gave you earlier? Reply with the code word only.');
+    await waitIdle('second reply done');
+    const replies = await visibleAssistant();
+    const last = replies.at(-1) ?? '';
+    console.log('INFO replies', JSON.stringify(replies));
+    console.log('INFO notices', JSON.stringify(await notices()));
+    const final = await conversationOf(conversationId);
+    console.log(
+      'INFO session after',
+      final.providerSessionId,
+      'files in',
+      JSON.stringify(sessionFiles(final.providerSessionId)),
+    );
+    check('Claude remembers the context after the move', last.includes('PELICAN-42'), JSON.stringify(last));
+    check(
+      'same Claude session kept',
+      final.providerSessionId === before.providerSessionId,
+      `${before.providerSessionId} -> ${final.providerSessionId}`,
+    );
+    check(
+      'no error notice',
+      !(await notices()).some((text) => /error|fail|not found/i.test(text)),
+      JSON.stringify(await notices()),
+    );
+    const folderOf = (directory) =>
+      fs
+        .realpathSync(directory)
+        .normalize('NFC')
+        .replace(/[^a-zA-Z0-9]/g, '-');
+    const transcriptIn = (directory) => {
+      const file = path.join(sessionsRoot, folderOf(directory), `${final.providerSessionId}.jsonl`);
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    };
+    const question = 'What was the code word I gave you earlier';
+    const inTarget = transcriptIn(targetDir);
+    const inSource = transcriptIn(projectDir);
+    check('session copied into the new project', inTarget?.includes('PELICAN-42') === true);
+    check('the conversation continued in the new copy', inTarget?.includes(question) === true);
+    check('the old copy was left as it was', inSource !== null && !inSource.includes(question));
+    await shot('m3-second-reply');
+  } else if (phase === 'restart') {
+    const QUIT_NOTICE = 'mipa on Local Linux was closed while this response was in progress.';
+    const CRASH_NOTICE = 'mipa on Local Linux stopped unexpectedly while this response was in progress.';
+    const CONTINUED = 'mipa asked this agent to continue after a restart. Your own prompt was not re-sent.';
+    const TASK =
+      'Run exactly this shell command with the Bash tool, in the foreground (do not set run_in_background) and wait for it to finish: `timeout 45 tail -f /dev/null || true`. It is a deliberate 45-second wait for a test. When it has finished, reply with exactly DONE-AFTER-SLEEP and nothing else.';
+    const interruptionsFile = path.join(stateBase, 'mipa', 'interruptions.json');
+    const claudeChildren = () => {
+      const found = [];
+      for (const pid of fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
+        try {
+          const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+          if (
+            cmdline.includes('claude-agent-sdk') &&
+            fs.realpathSync(`/proc/${pid}/cwd`) === fs.realpathSync(projectDir)
+          ) {
+            found.push(Number(pid));
+          }
+        } catch {}
+      }
+      return found;
+    };
+    const texts = (selector) =>
+      evaluate(
+        `[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())`,
+      );
+    const assistants = () => texts('.conversation .assistant, .items .assistant');
+    const killCore = async (signal) => {
+      const pid = corePid();
+      console.log('INFO killing core', pid, 'with', signal, 'claude children', JSON.stringify(claudeChildren()));
+      process.kill(pid, signal);
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        await sleep(500);
+        let next = null;
+        try {
+          next = corePid();
+        } catch {}
+        if (next !== null && next !== pid) {
+          console.log('INFO new core', next);
+          return;
+        }
+      }
+      console.log('FAIL the app did not restart the core');
+    };
+    const startWorking = async (conversationId) => {
+      await sendPrompt(TASK);
+      await waitFor('Claude is working', `document.querySelector('.status .stop') !== null`, 60000);
+      await sleep(15000);
+      console.log(
+        'INFO before the stop',
+        JSON.stringify((await evaluate(`document.querySelector('.items')?.innerText ?? ''`)).slice(-300)),
+      );
+      if (!(await busy())) {
+        throw new Error(
+          'Claude was no longer working when the core was to be stopped, so there was nothing to interrupt',
+        );
+      }
+      console.log('OK still working when the core is stopped');
+      return conversationId;
+    };
+
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'restart' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const sourceProject = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(sourceProject).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await core.call('conversation.setPermissionMode', { conversationId, mode: 'bypassPermissions' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    core.close();
+
+    await startWorking(conversationId);
+    await shot('r1-working');
+    await killCore('SIGTERM');
+    await waitFor(
+      'interruption shown after a clean stop',
+      `[...document.querySelectorAll('.interrupted')].some((n) => n.innerText.includes(${JSON.stringify(QUIT_NOTICE)}))`,
+      30000,
+    );
+    await waitFor(
+      'continuation sent automatically',
+      `[...document.querySelectorAll('.notice.status')].some((n) => n.innerText.includes(${JSON.stringify(CONTINUED)}))`,
+      30000,
+    );
+    check(
+      'no Continue button while resuming automatically',
+      await evaluate(`document.querySelector('.interrupted .continue') === null`),
+    );
+    await shot('r2-resumed');
+    await waitIdle('resumed turn done', 240000);
+    const afterQuit = await assistants();
+    console.log('INFO replies', JSON.stringify(afterQuit));
+    check(
+      'the agent finished the task after the restart',
+      afterQuit.some((text) => text.includes('DONE-AFTER-SLEEP')),
+      JSON.stringify(afterQuit),
+    );
+    const userBubbles = await texts('.user .bubble, .message .bubble');
+    console.log('INFO user bubbles', JSON.stringify(userBubbles));
+    check(
+      'the original prompt was not sent again',
+      userBubbles.filter((text) => text.includes('timeout 45 tail')).length === 1,
+      JSON.stringify(userBubbles),
+    );
+    check(
+      'the continuation is shown as a user message',
+      userBubbles.some((text) => text.startsWith('mipa restarted. Resume the original unfinished user task')),
+      JSON.stringify(userBubbles),
+    );
+    const afterFile = JSON.parse(fs.readFileSync(interruptionsFile, 'utf8'));
+    check(
+      'nothing left to resume',
+      afterFile.interrupted.length === 0 && afterFile.turns.length === 0,
+      JSON.stringify(afterFile),
+    );
+    await shot('r3-finished');
+
+    const settingsCore = await coreSession();
+    const state = await freshState();
+    await settingsCore.call('settings.update', { settings: { ...state.settings, resumeAfterRestart: false } });
+    settingsCore.close();
+    await startWorking(conversationId);
+    await killCore('SIGKILL');
+    await waitFor(
+      'interruption shown after a crash',
+      `[...document.querySelectorAll('.interrupted')].some((n) => n.innerText.includes(${JSON.stringify(CRASH_NOTICE)}) && n.querySelector('.continue') !== null)`,
+      30000,
+    );
+    await sleep(3000);
+    console.log('INFO claude children after the crash', JSON.stringify(claudeChildren()));
+    const statusLines = (await texts('.notice.status')).filter((text) => text.includes(CONTINUED));
+    check('not resumed automatically when the setting is off', statusLines.length === 0, JSON.stringify(statusLines));
+    await shot('r4-crash-offer');
+    await evaluate(`document.querySelector('.interrupted .continue')?.scrollIntoView({ block: 'center' })`);
+    await sleep(500);
+    check(
+      'Continue button visible',
+      await evaluate(
+        `(() => { const r = document.querySelector('.interrupted .continue')?.getBoundingClientRect(); return r !== undefined && r.top >= 0 && r.bottom <= innerHeight; })()`,
+      ),
+    );
+    await shot('r4b-continue-button');
+    await clickText('.interrupted .continue', 'Continue');
+    await waitFor(
+      'continued from the button',
+      `[...document.querySelectorAll('.notice.status')].filter((n) => n.innerText.includes(${JSON.stringify(CONTINUED)})).length === 1`,
+      30000,
+    );
+    await waitIdle('continued turn done', 240000);
+    const afterCrash = await assistants();
+    check(
+      'the agent finished again',
+      afterCrash.filter((text) => text.includes('DONE-AFTER-SLEEP')).length >= 2,
+      JSON.stringify(afterCrash),
+    );
+    await shot('r5-continued');
+    const restore = await coreSession();
+    await restore.call('settings.update', { settings: { ...(await freshState()).settings, resumeAfterRestart: true } });
+    restore.close();
+  } else if (phase === 'clipboard') {
+    const MARKER = `mipa-clipboard-check-${Date.now()}`;
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'clipboard' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const project = (await freshState()).projects.find((candidate) => candidate.id === projectId);
+    const paneId = panesOf(activeTabOf(project).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await core.call('conversation.setPermissionMode', { conversationId, mode: 'bypassPermissions' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await sendPrompt(
+      `Copy the text ${MARKER} to my clipboard by running exactly this shell command with the Bash tool: printf '%s' '${MARKER}' | xclip -selection clipboard. Then reply with exactly COPIED.`,
+    );
+    await waitIdle('copy turn done');
+    const rows = await evaluate(
+      `[...document.querySelectorAll('.clipboard-row')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+    );
+    console.log('INFO rows', JSON.stringify(rows));
+    check(
+      'the copy shows in the conversation',
+      rows.some((row) => row.includes(MARKER)),
+      JSON.stringify(rows),
+    );
+    check(
+      'the composer offers to copy it again',
+      await evaluate(`document.querySelector('[aria-label="Copy again what the agent copied"]') !== null`),
+    );
+    const real = execSync('xclip -selection clipboard -o', { encoding: 'utf8', env: clipboardEnv });
+    check('the real clipboard received it', real === MARKER, JSON.stringify(real));
+    const stored = fs.readdirSync(path.join(stateBase, 'mipa', 'clipboard', conversationId));
+    check('kept on disk for the conversation', stored.length === 1, JSON.stringify(stored));
+    await shot('c1-copied');
+    execSync("printf '%s' 'overwritten' | xclip -selection clipboard", {
+      stdio: ['ignore', 'ignore', 'ignore'],
+      env: clipboardEnv,
+    });
+    await clickText('.clipboard-row .again', 'Copy again');
+    await sleep(500);
+    check(
+      'copy again restores it',
+      execSync('xclip -selection clipboard -o', { encoding: 'utf8', env: clipboardEnv }) === MARKER,
+    );
+    const bar = await evaluate(`document.querySelector('.status-bar')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+    const usageTitle = await evaluate(`document.querySelector('.status-bar .usage-trigger')?.title ?? null`);
+    console.log('INFO status bar', JSON.stringify(bar), 'usage title', JSON.stringify(usageTitle));
+    check(
+      'the usage shows a percentage once Claude ran',
+      usageTitle !== null && /\d+% used$/.test(usageTitle),
+      JSON.stringify(usageTitle),
+    );
+    await shot('c2-status-bar');
+  } else if (phase === 'worktrees') {
+    const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const remoteDir = path.join(otherDir, 'worktrees-remote.git');
+    const workspacesDir = path.join(otherDir, 'workspaces');
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+    fs.rmSync(workspacesDir, { recursive: true, force: true });
+    run(`git init -q --bare -b main ${remoteDir}`, otherDir);
+    run('git init -q -b main');
+    run('git config user.name Ada && git config user.email ada@example.com');
+    fs.writeFileSync(path.join(projectDir, 'a.txt'), 'a\n');
+    run('git add -A && git commit -q -m "Initial commit"');
+    run(`git remote add origin ${remoteDir} && git push -q -u origin main && git remote set-head origin main`);
+    const repoName = path.basename(projectDir);
+
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    const settings = (await freshState()).settings;
+    await core.call('settings.update', {
+      settings: { ...settings, workspaces: { ...settings.workspaces, directory: workspacesDir } },
+    });
+    await sleep(800);
+
+    const projectRow = await rectOf('.project-row .project');
+    await mouse('mouseMoved', projectRow.cx, projectRow.cy);
+    await sleep(300);
+    await shot('w1-add-button');
+    const add = await rectOf('.project-row .add-worktree');
+    await click(add.cx, add.cy);
+    await waitFor('create dialog shown', `document.querySelector('#create-worktree-title') !== null`, 5000);
+    await waitFor(
+      'base shown',
+      `document.querySelector('.base-button')?.innerText.includes('origin/main') === true`,
+      8000,
+    );
+    await shot('w2-create-dialog');
+    await typeText('fix login');
+    await waitFor(
+      'name suggestion shown',
+      `[...document.querySelectorAll('.suggestions .row')].some((r) => r.innerText.includes('Use "fix login" as workspace name'))`,
+      5000,
+    );
+    await shot('w3-suggestions');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor(
+      'worktree row shown',
+      `[...document.querySelectorAll('.worktree .worktree-name')].some((n) => n.innerText === 'fix login')`,
+      20000,
+    );
+    const firstPath = path.join(workspacesDir, repoName, 'fix-login');
+    check('worktree on disk', fs.existsSync(path.join(firstPath, 'a.txt')), firstPath);
+    check('branch prefixed', run('git symbolic-ref --short HEAD', firstPath).trim() === 'Ada/fix-login');
+    await shot('w4-created');
+
+    await click(projectRow.cx, projectRow.cy, 'right');
+    await clickMenuItem('Project Settings');
+    await waitFor('project settings shown', `document.querySelector('#project-settings-title') !== null`, 5000);
+    await evaluate(`(() => {
+      const area = document.querySelectorAll('.dialog textarea')[0];
+      area.value = 'echo "setup for $MIPA_WORKSPACE_NAME" > setup.txt; sleep 2';
+      area.dispatchEvent(new Event('input'));
+    })()`);
+    await shot('w5-project-settings');
+    await clickText('.dialog .primary', 'Save');
+    await waitFor('project settings closed', `document.querySelector('#project-settings-title') === null`, 5000);
+
+    const add2 = await rectOf('.project-row .add-worktree');
+    await mouse('mouseMoved', projectRow.cx, projectRow.cy);
+    await click(add2.cx, add2.cy);
+    await waitFor(
+      'setup decision shown',
+      `[...document.querySelectorAll('.dialog .segmented label')].some((l) => l.innerText.includes('Run setup now'))`,
+      5000,
+    );
+    await shot('w6-setup-decision');
+    await clickText('.dialog .primary', 'Create');
+    const generated = await waitFor(
+      'generated worktree shown',
+      `(() => { const names = [...document.querySelectorAll('.worktree .worktree-name')].map((n) => n.innerText); return names.find((n) => n !== 'fix login') ?? null; })()`,
+      20000,
+    );
+    const secondPath = path.join(workspacesDir, repoName, String(generated).toLowerCase());
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline && !fs.existsSync(path.join(secondPath, 'setup.txt'))) await sleep(300);
+    check(
+      'setup script wrote its file',
+      fs.existsSync(path.join(secondPath, 'setup.txt')) &&
+        fs.readFileSync(path.join(secondPath, 'setup.txt'), 'utf8') === `setup for ${generated}\n`,
+      secondPath,
+    );
+    await waitFor(
+      'Setup tab active',
+      `[...document.querySelectorAll('.tab')].some((t) => t.innerText.includes('Setup'))`,
+      5000,
+    );
+    await shot('w7-setup-terminal');
+    await waitFor(
+      'Setup tab closed after a successful setup',
+      `![...document.querySelectorAll('.tab')].some((t) => t.innerText.includes('Setup'))`,
+      10000,
+    );
+    await shot('w7b-setup-closed');
+
+    const parentSettings = (await freshState()).projects.find((p) => p.id === projectId).worktreeSettings;
+    await core.call('worktree.setSettings', {
+      projectId,
+      settings: { ...parentSettings, setupScript: 'echo "setup broke"; touch setup-failed; exit 3' },
+    });
+    const failed = await core.call('worktree.create', {
+      parentId: projectId,
+      name: 'broken setup',
+      base: null,
+      branch: { kind: 'new', name: null },
+      note: '',
+      runSetup: true,
+    });
+    const failedPath = path.join(workspacesDir, repoName, 'broken-setup');
+    const failedDeadline = Date.now() + 15000;
+    while (Date.now() < failedDeadline && !fs.existsSync(path.join(failedPath, 'setup-failed'))) await sleep(300);
+    check('failed setup ran', fs.existsSync(path.join(failedPath, 'setup-failed')), failedPath);
+    await sleep(2000);
+    check(
+      'Setup tab kept after a failed setup',
+      (await freshState()).projects.find((p) => p.id === failed.projectId)?.tabs.some((tab) => tab.name === 'Setup') ===
+        true,
+    );
+    await shot('w7c-setup-failed-kept');
+
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    await alt('g', 'KeyG');
+    await waitFor('source control shown', `document.querySelector('.source-control .branch-trigger') !== null`, 8000);
+    const trigger = await rectOf('.source-control .branch-trigger');
+    await click(trigger.cx, trigger.cy);
+    await waitFor(
+      'picker offers to open the workspace',
+      `[...document.querySelectorAll('.popover .row')].some((r) => r.innerText.includes('Open workspace'))`,
+      8000,
+    );
+    await shot('w8-branch-picker');
+    await chord({ key: 'Escape', code: 'Escape' });
+
+    fs.writeFileSync(path.join(secondPath, 'scratch.txt'), 'local\n');
+    const secondRow = await evaluate(
+      `(() => { const b = [...document.querySelectorAll('.worktree')].find((x) => x.innerText.includes(${JSON.stringify(generated)})); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+    );
+    await click(secondRow.x, secondRow.y, 'right');
+    await sleep(300);
+    await shot('w9-worktree-menu');
+    await clickMenuItem('Delete Worktree');
+    await waitFor(
+      'loss summary shown',
+      `document.querySelector('.dialog .loss')?.innerText.includes('local-only file') === true`,
+      8000,
+    );
+    await shot('w10-delete-dialog');
+    await clickText('.dialog .destructive', 'Delete');
+    await waitFor('delete failure shown', `document.querySelector('.dialog .failure') !== null`, 8000);
+    await shot('w11-delete-failed');
+    await clickText('.dialog .destructive', 'Force delete');
+    await waitFor(
+      'worktree row removed',
+      `![...document.querySelectorAll('.worktree .worktree-name')].some((n) => n.innerText === ${JSON.stringify(generated)})`,
+      10000,
+    );
+    check('worktree folder removed', !fs.existsSync(secondPath));
+    check(
+      'generated branch deleted',
+      run('git branch --list')
+        .split('\n')
+        .every((line) => !line.includes(String(generated).toLowerCase())),
+    );
+
+    const firstRow = await evaluate(
+      `(() => { const b = [...document.querySelectorAll('.worktree')].find((x) => x.innerText.includes('fix login')); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+    );
+    await click(firstRow.x, firstRow.y, 'right');
+    await sleep(300);
+    await clickMenuItem('Edit Details');
+    await waitFor('details dialog shown', `document.querySelector('#worktree-details-title') !== null`, 5000);
+    await shot('w12-edit-details');
+    await chord({ key: 'Escape', code: 'Escape' });
+
+    await clickText('.shortcuts .row', 'Settings');
+    await waitFor('settings shown', `document.querySelector('.group-title') !== null`, 5000);
+    await evaluate(`document.querySelector('.group-title')?.scrollIntoView()`);
+    await shot('w13-settings');
+    await chord({ key: 'Escape', code: 'Escape' });
+  } else if (phase === 'groups') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    const { groupId } = await core.call('group.create', { name: 'perso' });
+    await core.call('project.move', { projectId, groupId });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const title = await evaluate(
+      `(() => { const h = [...document.querySelectorAll('.section-title')].find((x) => x.innerText.trim() === 'perso'); const r = h?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+    );
+    await click(title.x, title.y, 'right');
+    await sleep(300);
+    await shot('g1-group-menu');
+    await clickMenuItem('Group settings');
+    await waitFor('group settings shown', `document.querySelector('#group-settings-title') !== null`, 5000);
+    await typeText('This is a personal project: you may commit and push yourself.');
+    await evaluate(`(() => {
+      const area = document.querySelectorAll('.dialog textarea')[1];
+      area.value = 'PATH=/bin';
+      area.dispatchEvent(new Event('input'));
+    })()`);
+    await waitFor(
+      'reserved variable refused',
+      `document.querySelector('.dialog .error')?.innerText.includes('mipa sets PATH itself') === true`,
+      3000,
+    );
+    await shot('g2-reserved-variable');
+    await evaluate(`(() => {
+      const area = document.querySelectorAll('.dialog textarea')[1];
+      area.value = 'APP_MODE=review';
+      area.dispatchEvent(new Event('input'));
+      const select = document.querySelector('.dialog select');
+      select.value = 'acceptEdits';
+      select.dispatchEvent(new Event('change'));
+      const model = document.querySelector('.dialog input[list=group-models]');
+      model.value = 'haiku';
+      model.dispatchEvent(new Event('input'));
+      const allowed = document.querySelectorAll('.dialog textarea')[2];
+      allowed.value = 'Bash(npm test:*)';
+      allowed.dispatchEvent(new Event('input'));
+      const denied = document.querySelectorAll('.dialog textarea')[3];
+      denied.value = 'WebFetch';
+      denied.dispatchEvent(new Event('input'));
+    })()`);
+    await shot('g3-group-settings');
+    const size = await evaluate(
+      `(() => { const d = document.querySelector('.dialog').getBoundingClientRect(); const t = document.querySelector('.dialog textarea').getBoundingClientRect(); return { dialog: d.width, prompt: t.height, window: window.innerWidth }; })()`,
+    );
+    check(
+      'the group settings dialog is wide, with a tall instructions field',
+      Math.abs(size.dialog - Math.min(880, size.window - 32)) < 1 && size.prompt >= 240,
+      JSON.stringify(size),
+    );
+    await evaluate(`document.querySelector('.dialog .body').scrollTop = 10000`);
+    await shot('g4-group-settings-tools');
+    const optionStyle = await evaluate(
+      `(() => { const o = document.querySelector('.dialog select option'); const c = getComputedStyle(o); return { background: c.backgroundColor, color: c.color }; })()`,
+    );
+    check(
+      'select options are dark with light text',
+      optionStyle.background === 'rgb(23, 23, 23)' && optionStyle.color === 'rgb(240, 240, 240)',
+      JSON.stringify(optionStyle),
+    );
+    await clickText('.dialog .primary', 'Save');
+    await waitFor('dialog closed', `document.querySelector('#group-settings-title') === null`, 5000);
+    const agent = (await freshState()).groups.find((group) => group.id === groupId)?.agent;
+    check(
+      'group agent saved',
+      agent?.systemPrompt === 'This is a personal project: you may commit and push yourself.' &&
+        agent?.env.APP_MODE === 'review' &&
+        agent?.permissionMode === 'acceptEdits' &&
+        agent?.model === 'haiku' &&
+        agent?.allowedTools.join() === 'Bash(npm test:*)' &&
+        agent?.deniedTools.join() === 'WebFetch',
+      JSON.stringify(agent),
+    );
+  } else if (phase === 'subgroups') {
+    const thirdDir = path.join(otherDir, 'third');
+    fs.mkdirSync(thirdDir, { recursive: true });
+    const a = await core.call('project.add', { rootPath: projectDir, name: 'alpha' });
+    const b = await core.call('project.add', { rootPath: otherDir, name: 'bravo' });
+    const c = await core.call('project.add', { rootPath: thirdDir, name: 'charlie' });
+    const pro = await core.call('group.create', { name: 'pro' });
+    await core.call('group.create', { name: 'perso' });
+    await core.call('project.move', { projectId: a.projectId, groupId: pro.groupId });
+    await core.call('project.move', { projectId: b.projectId, groupId: pro.groupId });
+    await core.call('project.activate', { projectId: a.projectId });
+    await sleep(800);
+
+    const centerOf = (selector, text) =>
+      evaluate(
+        `(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((x) => x.innerText.trim().startsWith(${JSON.stringify(text)})); const r = e?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.y, bottom: r.y + r.height } : null; })()`,
+      );
+    const drag = async (from, to) => {
+      await mouse('mouseMoved', from.x, from.y);
+      await mouse('mousePressed', from.x, from.y, 'left', 1);
+      for (let step = 1; step <= 8; step++) {
+        await mouse(
+          'mouseMoved',
+          from.x + ((to.x - from.x) * step) / 8,
+          from.y + ((to.y - from.y) * step) / 8,
+          'left',
+          1,
+        );
+        await sleep(30);
+      }
+      await sleep(200);
+      await mouse('mouseReleased', to.x, to.y, 'left', 0);
+      await sleep(600);
+    };
+    const projectRow = (name) =>
+      evaluate(
+        `(() => { const e = [...document.querySelectorAll('.project')].find((x) => x.querySelector('.project-name')?.innerText.trim() === ${JSON.stringify(name)}); const r = e?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.y, bottom: r.y + r.height } : null; })()`,
+      );
+    const groupNamed = (state, name) => state.groups.find((group) => group.name === name);
+    const childrenOf = (state, parentId) =>
+      state.groups.filter((group) => group.parentId === parentId).map((group) => group.name);
+    const listOf = (state, name) =>
+      groupNamed(state, name).projectIds.map((id) => state.projects.find((p) => p.id === id).name);
+
+    const proTitle = await centerOf('.section-title', 'pro');
+    await click(proTitle.x, proTitle.y, 'right');
+    await sleep(300);
+    await shot('s1-group-menu');
+    await clickMenuItem('New subgroup');
+    await waitFor('subgroup name prompt', `document.querySelector('form.form input.field') !== null`, 5000);
+    await shot('s1b-subgroup-prompt');
+    await typeText('acme');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(600);
+    let state = await freshState();
+    check(
+      'subgroup created under pro',
+      groupNamed(state, 'acme')?.parentId === pro.groupId,
+      JSON.stringify(state.groups),
+    );
+    await core.call('group.create', { name: 'globex', parentId: pro.groupId });
+    await sleep(500);
+    await shot('s2-subgroups');
+
+    const acmeTitle = await centerOf('.subsection-title', 'acme');
+    const bravoRow = await projectRow('bravo');
+    await drag(bravoRow, { x: acmeTitle.x, y: acmeTitle.y });
+    state = await freshState();
+    check('project dragged into a subgroup', listOf(state, 'acme').join() === 'bravo', JSON.stringify(state.groups));
+    await shot('s3-dragged-into-subgroup');
+
+    const alphaRow = await projectRow('alpha');
+    const bravoInAcme = await projectRow('bravo');
+    await drag(bravoInAcme, { x: alphaRow.x, y: alphaRow.bottom - 4 });
+    state = await freshState();
+    check(
+      'project dragged out of a subgroup into its parent',
+      listOf(state, 'pro').join() === 'alpha,bravo' && listOf(state, 'acme').length === 0,
+      JSON.stringify(state.groups),
+    );
+
+    const globexTitle = await centerOf('.subsection-title', 'globex');
+    const acmeAgain = await centerOf('.subsection-title', 'acme');
+    await drag(globexTitle, { x: acmeAgain.x, y: acmeAgain.top + 2 });
+    state = await freshState();
+    check('subgroups reordered', childrenOf(state, pro.groupId).join() === 'globex,acme', JSON.stringify(state.groups));
+    await shot('s4-subgroups-reordered');
+
+    const visibleProjects = () =>
+      evaluate(`[...document.querySelectorAll('.project .project-name')].map((x) => x.innerText.trim()).join()`);
+    const titleExpanded = (selector, text) =>
+      evaluate(
+        `[...document.querySelectorAll(${JSON.stringify(selector)})].find((x) => x.innerText.trim().startsWith(${JSON.stringify(text)}))?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')`,
+      );
+    await core.call('project.move', { projectId: b.projectId, groupId: groupNamed(state, 'acme').id });
+    await sleep(500);
+    const acmeToggle = await centerOf('.subsection-title', 'acme');
+    await click(acmeToggle.x, acmeToggle.y);
+    await sleep(300);
+    check(
+      'collapsing a subgroup hides its projects',
+      (await titleExpanded('.subsection-title', 'acme')) === 'false' && !(await visibleProjects()).includes('bravo'),
+      await visibleProjects(),
+    );
+    await shot('s4b-subgroup-collapsed');
+    const proToggle = await centerOf('.section-title', 'pro');
+    await click(proToggle.x, proToggle.y);
+    await sleep(300);
+    check(
+      'collapsing a group hides its projects and subgroups',
+      (await titleExpanded('.section-title', 'pro')) === 'false' &&
+        !(await visibleProjects()).includes('alpha') &&
+        (await centerOf('.subsection-title', 'globex')) === null,
+      await visibleProjects(),
+    );
+    await shot('s4c-group-collapsed');
+    await evaluate('setTimeout(() => location.reload(), 0)');
+    await sleep(1000);
+    await waitFor('sidebar back after a reload', `document.querySelector('.section-title') !== null`, 10000);
+    await sleep(500);
+    check(
+      'collapsed groups stay collapsed after a reload',
+      (await titleExpanded('.section-title', 'pro')) === 'false',
+      String(await titleExpanded('.section-title', 'pro')),
+    );
+    const proAgain = await centerOf('.section-title', 'pro');
+    await click(proAgain.x, proAgain.y);
+    await sleep(300);
+    const acmeAgainToggle = await centerOf('.subsection-title', 'acme');
+    await click(acmeAgainToggle.x, acmeAgainToggle.y);
+    await sleep(300);
+    check(
+      'expanding shows the projects again',
+      (await visibleProjects()).includes('alpha') && (await visibleProjects()).includes('bravo'),
+      await visibleProjects(),
+    );
+    await core.call('project.move', { projectId: b.projectId, groupId: pro.groupId, index: 1 });
+    await sleep(500);
+    state = await freshState();
+
+    const charlieRow = await projectRow('charlie');
+    await click(charlieRow.x, charlieRow.y, 'right');
+    await sleep(300);
+    await clickMenuItem('Move the project to a group');
+    await waitFor('move targets shown', `document.querySelector('[role=option]') !== null`, 5000);
+    const targets = await evaluate(
+      `[...document.querySelectorAll('[role=option] .label')].map((x) => x.innerText.trim())`,
+    );
+    check(
+      'move targets list the subgroups under their group',
+      JSON.stringify(targets) === JSON.stringify(['pro', 'pro › globex', 'pro › acme', 'perso', 'New group…']),
+      JSON.stringify(targets),
+    );
+    await shot('s5-move-to-group');
+    await clickText('[role=option]', 'pro › acme');
+    await sleep(600);
+    state = await freshState();
+    check(
+      'project moved to a subgroup from the menu',
+      listOf(state, 'acme').join() === 'charlie',
+      JSON.stringify(state.groups),
+    );
+
+    await core.call('group.setAgent', {
+      groupId: pro.groupId,
+      agent: {
+        systemPrompt: 'Pro rules.',
+        env: { SUBGROUP_E2E_PARENT: 'from-pro', SUBGROUP_E2E_SHARED: 'pro' },
+        permissionMode: 'acceptEdits',
+        model: 'opus',
+        allowedTools: [],
+        deniedTools: [],
+      },
+    });
+    const acmeSettingsTitle = await centerOf('.subsection-title', 'acme');
+    await click(acmeSettingsTitle.x, acmeSettingsTitle.y, 'right');
+    await sleep(300);
+    await clickMenuItem('Group settings');
+    await waitFor('subgroup settings shown', `document.querySelector('#group-settings-title') !== null`, 5000);
+    const inherited = await evaluate(
+      `({ option: document.querySelector('.dialog select option')?.innerText, model: document.querySelector('.dialog input[list=group-models]')?.placeholder, description: document.querySelector('.dialog .description')?.innerText })`,
+    );
+    check(
+      'subgroup settings show what they inherit',
+      inherited.option?.startsWith('Same as pro (') &&
+        inherited.model === 'opus (from pro)' &&
+        inherited.description?.includes('Added to the settings of pro'),
+      JSON.stringify(inherited),
+    );
+    await evaluate(`(() => {
+      const area = document.querySelectorAll('.dialog textarea')[1];
+      area.value = 'SUBGROUP_E2E_SHARED=acme';
+      area.dispatchEvent(new Event('input'));
+    })()`);
+    await shot('s6-subgroup-settings');
+    await clickText('.dialog .primary', 'Save');
+    await waitFor('subgroup settings saved', `document.querySelector('#group-settings-title') === null`, 5000);
+
+    await core.call('project.activate', { projectId: c.projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === c.projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { terminalId } = await core.call('pane.openTerminal', { paneId });
+    await sleep(1500);
+    await core.call('terminal.input', {
+      terminalId,
+      data: 'echo "merged=$SUBGROUP_E2E_PARENT/$SUBGROUP_E2E_SHARED"\r',
+    });
+    await waitFor(
+      'a terminal of the subgroup gets the merged variables',
+      `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes('merged=from-pro/acme'))`,
+      10000,
+    );
+    await shot('s7-merged-terminal-env');
+
+    const acmeMenu = await centerOf('.subsection-title', 'acme');
+    await click(acmeMenu.x, acmeMenu.y, 'right');
+    await sleep(300);
+    await clickMenuItem('Delete the group');
+    await sleep(600);
+    state = await freshState();
+    check(
+      'deleting a subgroup moves its projects to the parent group',
+      groupNamed(state, 'acme') === undefined && listOf(state, 'pro').join() === 'alpha,bravo,charlie',
+      JSON.stringify(state.groups),
+    );
+    const proMenu = await centerOf('.section-title', 'pro');
+    await click(proMenu.x, proMenu.y, 'right');
+    await sleep(300);
+    await clickMenuItem('Delete the group');
+    await sleep(600);
+    state = await freshState();
+    check(
+      'deleting a group promotes its subgroups',
+      childrenOf(state, null).join() === 'globex,perso' && state.ungroupedProjectIds.length === 3,
+      JSON.stringify(state),
+    );
+    await shot('s8-group-deleted');
+  } else if (phase === 'hookenv') {
+    const proDir = path.join(otherDir, 'pro-repo');
+    fs.rmSync(proDir, { recursive: true, force: true });
+    fs.mkdirSync(proDir, { recursive: true });
+    const recordOf = (dir) => path.join(dir, '.claude', 'hook-env.txt');
+    for (const dir of [projectDir, proDir]) {
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      fs.rmSync(recordOf(dir), { force: true });
+      const hookScript = path.join(dir, '.claude', 'record-env.sh');
+      fs.writeFileSync(
+        hookScript,
+        `#!/bin/sh\ncat >/dev/null\nprintf 'mode=%s\\n' "\${APP_MODE:-unset}" >> ${JSON.stringify(recordOf(dir))}\n`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(
+        path.join(dir, '.claude', 'settings.json'),
+        JSON.stringify({
+          hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hookScript }] }] },
+        }),
+      );
+    }
+    const TASK =
+      'Run exactly this shell command with the Bash tool, once, without changing it: `echo e2e-hook-check`. Do not try any other command. Then reply with exactly DONE.';
+    const recorded = (dir) => (fs.existsSync(recordOf(dir)) ? fs.readFileSync(recordOf(dir), 'utf8') : '');
+
+    const perso = await core.call('project.add', { rootPath: projectDir, name: 'perso-project' });
+    const pro = await core.call('project.add', { rootPath: proDir, name: 'pro-project' });
+    const persoGroup = await core.call('group.create', { name: 'perso' });
+    const proGroup = await core.call('group.create', { name: 'pro' });
+    await core.call('project.move', { projectId: perso.projectId, groupId: persoGroup.groupId });
+    await core.call('project.move', { projectId: pro.projectId, groupId: proGroup.groupId });
+    await core.call('group.setAgent', {
+      groupId: persoGroup.groupId,
+      agent: {
+        systemPrompt: 'This is a personal project.',
+        env: { APP_MODE: 'review' },
+        permissionMode: null,
+      },
+    });
+
+    const ask = async (projectId, label) => {
+      await core.call('project.activate', { projectId });
+      await sleep(800);
+      const opened = (await freshState()).projects.find((p) => p.id === projectId);
+      const paneId = panesOf(activeTabOf(opened).root)[0].id;
+      const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+      await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+      await waitFor(`${label} composer shown`, `document.querySelector('.composer .input') !== null`, 15000);
+      await sendPrompt(TASK);
+      await waitIdle(`${label} reply done`);
+      await shot(`h-${label}`);
+    };
+
+    await ask(perso.projectId, 'perso');
+    check('perso: the hook got the group variable', recorded(projectDir).includes('mode=review'), recorded(projectDir));
+    await ask(pro.projectId, 'pro');
+    check('pro: the hook ran', recorded(proDir) !== '', 'the agent may not have run the command');
+    check(
+      'pro: the hook did not get the other group variable',
+      recorded(proDir).includes('mode=unset'),
+      recorded(proDir),
+    );
+  } else if (phase === 'nvim') {
+    const file = path.join(projectDir, 'note.md');
+    fs.writeFileSync(file, 'hello\n');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(1000);
+    const clickRow = async () => {
+      const row = await evaluate(
+        `(() => { const r = [...document.querySelectorAll('[role=treeitem]')].find((x) => x.innerText.trim() === 'note.md')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+      await click(row.x, row.y);
+    };
+    const noteTabs = async () =>
+      (await freshState()).projects.find((p) => p.id === projectId).tabs.filter((t) => t.name === 'note.md');
+    await clickRow();
+    await waitFor(
+      'nvim tab opened',
+      `[...document.querySelectorAll('.tab')].some((t) => t.innerText.includes('note.md'))`,
+      8000,
+    );
+    await waitFor(
+      'nvim shows the file',
+      `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes('hello') && r.innerText.includes('note.md'))`,
+      20000,
+    );
+    await shot('n1-nvim');
+    await clickRow();
+    await sleep(800);
+    check('a second click reuses the tab', (await noteTabs()).length === 1, String((await noteTabs()).length));
+    const tab = (await noteTabs())[0];
+    const terminalId = panesOf(tab.root)[0].content.terminalId;
+    await core.call('terminal.input', { terminalId, data: 'Goworld\u001b:wq\r' });
+    await waitFor(
+      'quitting nvim closes the tab',
+      `![...document.querySelectorAll('.tab')].some((t) => t.innerText.includes('note.md'))`,
+      10000,
+    );
+    check(
+      'nvim saved the edit',
+      fs.readFileSync(file, 'utf8') === 'hello\nworld\n',
+      JSON.stringify(fs.readFileSync(file, 'utf8')),
+    );
+    await shot('n2-closed');
+  } else if (phase === 'reminder') {
+    const MESSAGE =
+      '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';
+    fs.mkdirSync(path.join(projectDir, '.claude'), { recursive: true });
+    const hookScript = path.join(projectDir, '.claude', 'reminder-hook.sh');
+    fs.writeFileSync(
+      hookScript,
+      `#!/bin/sh\ncat >/dev/null\nprintf '%s' ${JSON.stringify(JSON.stringify({ systemMessage: MESSAGE }))}\n`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(projectDir, '.claude', 'settings.json'),
+      JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: hookScript }] }] } }),
+    );
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    await core.call('pane.openConversation', { paneId, conversationId: null });
+    const card = await waitFor(
+      'reminder card shown without any prompt',
+      `document.querySelector('.reminder')?.innerText ?? null`,
+      30000,
+    );
+    console.log('INFO card', JSON.stringify(card));
+    check('the project hook message is in the card', String(card).includes('check the dismiss button'));
+    await shot('r1-reminder-card');
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1800, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    const widths = await evaluate(
+      `(() => { const card = document.querySelector('.reminder').getBoundingClientRect(); const composer = document.querySelector('.composer').getBoundingClientRect(); return { card: [card.left, card.right], composer: [composer.left, composer.right] }; })()`,
+    );
+    check(
+      'the card is no wider than the chat',
+      widths.card[0] >= widths.composer[0] - 0.5 && widths.card[1] <= widths.composer[1] + 0.5,
+      JSON.stringify(widths),
+    );
+    await shot('r1b-wide-window');
+    await cdp('Emulation.clearDeviceMetricsOverride');
+    await sleep(400);
+    await clickText('.reminder .dismiss', 'Got it');
+    await waitFor('reminder card dismissed', `document.querySelector('.reminder') === null`, 5000);
+    await shot('r2-dismissed');
+  } else if (phase === 'resume') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'here' });
+    const other = await core.call('project.add', { rootPath: otherDir, name: 'elsewhere' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const paneOf = async (id) => {
+      const opened = (await freshState()).projects.find((p) => p.id === id);
+      return panesOf(activeTabOf(opened).root)[0].id;
+    };
+    const otherPane = await paneOf(other.projectId);
+    const elsewhere = await core.call('pane.openConversation', { paneId: otherPane, conversationId: null });
+    await core.call('conversation.rename', { conversationId: elsewhere.conversationId, name: 'In another project' });
+    const firstPane = await paneOf(projectId);
+    const older = await core.call('pane.openConversation', { paneId: firstPane, conversationId: null });
+    await core.call('conversation.rename', { conversationId: older.conversationId, name: 'Older chat' });
+    await sleep(1100);
+    await core.call('tab.create', { projectId });
+    const secondPane = await paneOf(projectId);
+    const newer = await core.call('pane.openConversation', { paneId: secondPane, conversationId: null });
+    await core.call('conversation.rename', { conversationId: newer.conversationId, name: 'Newer chat' });
+    await core.call('pane.close', { paneId: secondPane });
+    await sleep(1100);
+    await core.call('tab.create', { projectId });
+    const currentPane = await paneOf(projectId);
+    const current = await core.call('pane.openConversation', { paneId: currentPane, conversationId: null });
+    await core.call('conversation.rename', { conversationId: current.conversationId, name: 'Current chat' });
+    await core.call('project.activate', { projectId });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    const tabsBefore = (await freshState()).projects.find((p) => p.id === projectId).tabs.length;
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('/resume');
+    await chord({ key: 'Enter', code: 'Enter' });
+    const rows = await waitFor(
+      'resume list shown',
+      `(() => { const rows = [...document.querySelectorAll('[role=option]')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim()); return rows.length > 0 ? rows : null; })()`,
+      8000,
+    );
+    console.log('INFO rows', JSON.stringify(rows));
+    check(
+      'only this project, most recent first, without the current chat',
+      rows.length === 2 && rows[0].startsWith('Newer chat') && rows[1].startsWith('Older chat'),
+      JSON.stringify(rows),
+    );
+    check(
+      'each row shows the time of its last message',
+      rows.every((row) => /\d\d:\d\d/.test(row)),
+      JSON.stringify(rows),
+    );
+    await shot('s1-resume-list');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(800);
+    const after = (await freshState()).projects.find((p) => p.id === projectId);
+    const shown = panesOf(activeTabOf(after).root)[0].content;
+    check(
+      'the chosen chat opens in the current tab',
+      shown.conversationId === newer.conversationId,
+      JSON.stringify(shown),
+    );
+    check('no tab was added', after.tabs.length === tabsBefore, `${tabsBefore} -> ${after.tabs.length}`);
+    await shot('s2-resumed-in-place');
+  } else if (phase === 'palette') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await alt('p', 'KeyP');
+    await typeText('permission');
+    const found = await waitFor(
+      'palette offers the permission mode of the conversation',
+      `[...document.querySelectorAll('[role=option]')].some((r) => r.innerText.includes('Change the permission mode'))`,
+      5000,
+    );
+    await shot('p1-palette');
+    if (found) {
+      await chord({ key: 'Enter', code: 'Enter' });
+      await waitFor(
+        'mode picker shown',
+        `[...document.querySelectorAll('[role=option]')].some((r) => r.innerText.includes('Bypass permissions'))`,
+        5000,
+      );
+      await typeText('bypass');
+      await chord({ key: 'Enter', code: 'Enter' });
+      await sleep(600);
+      const mode = (await freshState()).conversations.find((c) => c.id === conversationId)?.permissionMode;
+      check('the conversation now bypasses permissions', mode === 'bypassPermissions', String(mode));
+    }
+  } else if (phase === 'lasttab') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const closedTab = activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).id;
+    await shot('l1-before');
+    const close = await rectOf('[aria-label="Close the tab"]');
+    await click(close.cx, close.cy);
+    await sleep(800);
+    const project = (await freshState()).projects.find((p) => p.id === projectId);
+    check(
+      'closing the last tab opens a new launcher tab',
+      project.tabs.length === 1 &&
+        project.activeTabId !== closedTab &&
+        activeTabOf(project).root.content.kind === 'launcher',
+      JSON.stringify(project.tabs),
+    );
+    check('the launcher is shown', await evaluate(`document.querySelector('.launcher') !== null`));
+    await shot('l2-after-close');
+  } else if (phase === 'todo') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const todoTab = await rectOf('[role=tab][aria-label="TODO"]');
+    await click(todoTab.cx, todoTab.cy);
+    await waitFor('TODO panel shown', `document.querySelector('.todo-panel') !== null`, 5000);
+    check(
+      'Work on TODO is disabled while the list is empty',
+      await evaluate(`document.querySelector('.todo-panel .work').disabled`),
+    );
+    await shot('t1-empty');
+    const addItem = async (text) => {
+      await evaluate(`document.querySelector('.todo-panel .draft').focus()`);
+      await typeText(text);
+      await chord({ key: 'Enter', code: 'Enter' });
+      await sleep(300);
+    };
+    await addItem('Fix the login redirect');
+    await addItem('Write the release notes');
+    await addItem('Remove the old flag');
+    const texts = () => evaluate(`[...document.querySelectorAll('.todo-panel .item .text')].map((t) => t.innerText)`);
+    check(
+      'items added in order',
+      JSON.stringify(await texts()) ===
+        JSON.stringify(['Fix the login redirect', 'Write the release notes', 'Remove the old flag']),
+      JSON.stringify(await texts()),
+    );
+    check(
+      'the tab shows the count',
+      (await evaluate(`document.querySelector('[role=tab][aria-label="TODO"] .badge')?.innerText`)) === '3',
+    );
+    const owner = () => freshState().then((s) => s.projects.find((p) => p.id === projectId));
+    const [first] = (await owner()).todos;
+    await core.call('todo.update', {
+      projectId,
+      todoId: first.id,
+      status: 'unclear',
+      note: 'Which page should it redirect to?',
+    });
+    await sleep(400);
+    await clickText('.todo-panel .item .text', 'Write the release notes');
+    await sleep(200);
+    await evaluate(
+      `(() => { const e = document.querySelector('.todo-panel .edit'); e.value = 'Write the release notes for 1.2'; e.dispatchEvent(new Event('input')); })()`,
+    );
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(400);
+    await shot('t2-items');
+    const checkBox = await evaluate(
+      `(() => { const item = [...document.querySelectorAll('.todo-panel .item')].find((i) => i.innerText.includes('Remove the old flag')); const r = item.querySelector('.check').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    await click(checkBox.x, checkBox.y);
+    await sleep(400);
+    await clickText('.todo-panel .done-toggle', 'Done');
+    await sleep(300);
+    const todos = (await owner()).todos.map((t) => [t.text, t.status]);
+    check(
+      'statuses saved',
+      JSON.stringify(todos) ===
+        JSON.stringify([
+          ['Fix the login redirect', 'unclear'],
+          ['Write the release notes for 1.2', 'open'],
+          ['Remove the old flag', 'done'],
+        ]),
+      JSON.stringify(todos),
+    );
+    check(
+      'what needs the user comes first',
+      (await texts())[0] === 'Fix the login redirect',
+      JSON.stringify(await texts()),
+    );
+    check('Work on TODO is enabled', !(await evaluate(`document.querySelector('.todo-panel .work').disabled`)));
+    await shot('t3-done');
+  } else if (phase === 'codecopy') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const firstTabId = opened.activeTabId;
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await evaluate(`(() => {
+      window.__notes = [];
+      window.Notification = class {
+        constructor(title, options) { this.entry = { title, body: options?.body ?? null, tag: options?.tag ?? null, closed: false }; window.__notes.push(this.entry); }
+        close() { this.entry.closed = true; }
+      };
+      window.__copied = [];
+      const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = (text) => { window.__copied.push(text); return write(text); };
+      return true;
+    })()`);
+    await sendPrompt(
+      'Reply with nothing but one markdown fenced sh code block whose only line is: echo mipa-copy && ls',
+    );
+    await waitFor('the agent is running', `document.querySelector('.status .stop') !== null`, 30000);
+    await core.call('tab.create', { projectId });
+    const note = await waitFor(
+      'a notification for the hidden conversation',
+      `window.__notes.find((n) => n.tag === ${JSON.stringify(conversationId)}) ?? null`,
+      180000,
+    );
+    check('it is open while the conversation is hidden', note !== null && note.closed === false, JSON.stringify(note));
+    check(
+      'it says the agent finished, then the conversation title',
+      typeof note?.title === 'string' && note.title.startsWith('Claude finished · '),
+      JSON.stringify(note),
+    );
+    check('its body is what the agent answered', note?.body === 'echo mipa-copy && ls', JSON.stringify(note));
+    await core.call('tab.activate', { tabId: firstTabId });
+    await waitFor(
+      'the notification closes once the conversation is shown',
+      `window.__notes.find((n) => n.tag === ${JSON.stringify(conversationId)})?.closed === true`,
+      5000,
+    );
+    const code = await waitFor(
+      'the answer has a code block',
+      `document.querySelector('.markdown .code-block pre code')?.textContent ?? null`,
+      10000,
+    );
+    console.log('INFO code', JSON.stringify(code));
+    await shot('c1-code-block');
+    const button = await rectOf('.markdown .code-block .code-copy');
+    check('the code block has a copy button', button !== null);
+    await click(button.cx, button.cy);
+    const copied = await waitFor('the code was copied', `window.__copied[0] ?? null`, 3000);
+    check(
+      'the whole block is copied, without the final line break',
+      copied === String(code).replace(/\n$/, ''),
+      JSON.stringify(copied),
+    );
+    check('the button shows it was copied', await evaluate(`document.querySelector('.code-copy.copied') !== null`));
+    await shot('c2-copied');
+  } else if (phase === 'todoimages') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const todoTab = await rectOf('[role=tab][aria-label="TODO"]');
+    await click(todoTab.cx, todoTab.cy);
+    await waitFor('TODO panel shown', `document.querySelector('.todo-panel') !== null`, 5000);
+    const pasteImage = (selector, color, label) =>
+      evaluate(`(async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 160;
+        canvas.height = 100;
+        const context = canvas.getContext('2d');
+        context.fillStyle = ${JSON.stringify(color)};
+        context.fillRect(0, 0, 160, 100);
+        context.fillStyle = '#ffffff';
+        context.font = 'bold 28px sans-serif';
+        context.fillText(${JSON.stringify(label)}, 14, 60);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([blob], 'image.png', { type: 'image/png' }));
+        const target = document.querySelector(${JSON.stringify(selector)});
+        target.focus();
+        const event = new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      })()`);
+    const owner = () => freshState().then((s) => s.projects.find((p) => p.id === projectId));
+    const imagesRoot = () => {
+      const found = fs.readdirSync(stateBase).map((profile) => path.join(stateBase, profile, 'todo-images'));
+      return found.find((candidate) => fs.existsSync(candidate));
+    };
+
+    await evaluate(`document.querySelector('.todo-panel .draft').focus()`);
+    await typeText('Align the header like the mockup');
+    check('the paste of an image is taken over', await pasteImage('.todo-panel .draft', '#d9480f', 'mockup'));
+    await waitFor(
+      'the pasted image shows under the new item',
+      `document.querySelectorAll('.todo-panel .draft-images img').length === 1`,
+      5000,
+    );
+    check(
+      'the text stays in the field',
+      (await evaluate(`document.querySelector('.todo-panel .draft').value`)) === 'Align the header like the mockup',
+    );
+    await shot('i1-draft-image');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(800);
+    let item = (await owner()).todos[0];
+    check('the item is added with its image', item?.images.length === 1, JSON.stringify(item));
+    check(
+      'the draft images are cleared',
+      (await evaluate(`document.querySelectorAll('.todo-panel .draft-images').length`)) === 0,
+    );
+    const root = imagesRoot();
+    const firstFile = root && path.join(root, projectId, item.id, `${item.images[0].id}.png`);
+    check(
+      'the image is stored in the state directory',
+      firstFile !== undefined && fs.existsSync(firstFile),
+      String(firstFile),
+    );
+    check(
+      'the stored file has the recorded size',
+      firstFile !== undefined && fs.statSync(firstFile).size === item.images[0].bytes,
+    );
+    check('the stored file is private', firstFile !== undefined && (fs.statSync(firstFile).mode & 0o777) === 0o600);
+    await waitFor(
+      'the thumbnail shows on the item',
+      `document.querySelector('.todo-panel .item .images img')?.src.startsWith('data:image/png;base64,')`,
+      5000,
+    );
+    await shot('i2-item-image');
+
+    await clickText('.todo-panel .item .text', 'Align the header');
+    await sleep(200);
+    check('a paste while editing is taken over', await pasteImage('.todo-panel .edit', '#1971c2', 'second'));
+    await sleep(800);
+    item = (await owner()).todos[0];
+    check('the edited item gets the second image', item?.images.length === 2, JSON.stringify(item?.images));
+    await chord({ key: 'Escape', code: 'Escape' });
+    await waitFor(
+      'both thumbnails show',
+      `document.querySelectorAll('.todo-panel .item .images img').length === 2`,
+      5000,
+    );
+    await shot('i3-two-images');
+
+    const thumb = await rectOf('.todo-panel .item .images .todo-thumb');
+    await mouse('mouseMoved', thumb.cx, thumb.cy);
+    await sleep(200);
+    await click(thumb.cx, thumb.cy);
+    await waitFor(
+      'the image opens in the viewer',
+      `[...document.querySelectorAll('img')].some((i) => i.alt === 'Image 1' && !i.closest('.todo-panel'))`,
+      5000,
+    );
+    await shot('i4-viewer');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await sleep(300);
+
+    const secondFile = path.join(root, projectId, item.id, `${item.images[1].id}.png`);
+    const remove = await rectOf('.todo-panel .item .images .todo-thumb:nth-child(2) .remove');
+    await mouse('mouseMoved', remove.cx, remove.cy);
+    await sleep(200);
+    await shot('i5-remove-hover');
+    await click(remove.cx, remove.cy);
+    await sleep(800);
+    item = (await owner()).todos[0];
+    check('the image is removed from the item', item?.images.length === 1, JSON.stringify(item?.images));
+    check('its file is deleted', !fs.existsSync(secondFile));
+    check('the other file is kept', fs.existsSync(firstFile));
+
+    await core.call('todo.remove', { projectId, todoId: item.id });
+    await sleep(800);
+    check('removing the item deletes its images', !fs.existsSync(path.join(root, projectId, item.id)));
+    await shot('i6-removed');
+  } else if (phase === 'scroll') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    await core.call('pane.openConversation', { paneId, conversationId: null });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 1.5, mobile: false });
+    await sleep(300);
+    check('the chat runs at a fractional scale', (await evaluate('window.devicePixelRatio')) === 1.5);
+    const gap = () =>
+      evaluate(
+        `new Promise((done) => { const s = document.querySelector('.conversation .scroller'); if (s === null) { done(99999); return; } const probe = new ResizeObserver(() => { probe.disconnect(); done(Math.round(s.scrollHeight - s.scrollTop - s.clientHeight)); }); probe.observe(s); })`,
+      );
+    const sendTallPrompt = async (text) => {
+      await evaluate(`document.querySelector('.composer .input')?.focus()`);
+      for (let line = 1; line <= 5; line += 1) {
+        await typeText(`Context line ${line}, ignore it.`);
+        await chord({ key: 'Enter', code: 'Enter', shift: true });
+      }
+      await typeText(text);
+      await chord({ key: 'Enter', code: 'Enter' });
+    };
+    const wheelUp = async () => {
+      const box = await rectOf('.conversation .scroller');
+      await mouse('mouseMoved', box.cx, box.cy);
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: box.cx, y: box.cy, deltaX: 0, deltaY: -5000 });
+      await sleep(500);
+    };
+    await sendPrompt('Reply with the integers from 1 to 120, one per line, and nothing else.');
+    await waitIdle('the first answer is done');
+    await sleep(500);
+    check('the chat ends at the bottom after the first answer', (await gap()) <= 2, String(await gap()));
+    await wheelUp();
+    const away = await gap();
+    check('the wheel scrolled the chat up', away > 500, String(away));
+    await shot('s1-scrolled-up');
+    await sendPrompt('Reply with the integers from 1 to 80, one per line, and nothing else.');
+    const gaps = [];
+    const deadline = Date.now() + 180000;
+    await sleep(300);
+    while (Date.now() < deadline) {
+      gaps.push(await gap());
+      if (gaps.length > 6 && !(await busy())) break;
+      await sleep(150);
+    }
+    await sleep(500);
+    gaps.push(await gap());
+    console.log('INFO gaps', JSON.stringify(gaps));
+    check(
+      'sending jumps to the bottom and stays there while the answer arrives',
+      gaps.every((g) => g <= 2),
+      JSON.stringify(gaps),
+    );
+    await shot('s2-after-send');
+    await sendPrompt('Reply with the integers from 1 to 400, one per line, and nothing else.');
+    await waitFor(
+      'the answer streams',
+      `/\\n60\\n/.test(document.querySelector('.conversation .scroller')?.innerText ?? '')`,
+      120000,
+    );
+    await sendTallPrompt('Then reply with the single word over.');
+    const working = [];
+    const workingDeadline = Date.now() + 240000;
+    await sleep(100);
+    while (Date.now() < workingDeadline) {
+      working.push(await gap());
+      if (working.length > 6 && !(await busy())) break;
+      await sleep(150);
+    }
+    await sleep(500);
+    working.push(await gap());
+    console.log('INFO working gaps', JSON.stringify(working));
+    check(
+      'sending while the agent works keeps the chat at the bottom',
+      working.every((g) => g <= 2),
+      JSON.stringify(working),
+    );
+    await shot('s2b-sent-while-working');
+    await waitIdle('the answer sent while working is done');
+    await sleep(500);
+    check('the chat stays at the bottom when the answer ends', (await gap()) <= 2, String(await gap()));
+    const tall = [];
+    for (let round = 1; round <= 3; round += 1) {
+      await sendTallPrompt(`Reply with the single word fine${round}.`);
+      const idleDeadline = Date.now() + 120000;
+      for (let sample = 0; Date.now() < idleDeadline; sample += 1) {
+        tall.push(await gap());
+        if (sample > 6 && !(await busy())) break;
+        await sleep(50);
+      }
+      await sleep(500);
+      tall.push(await gap());
+    }
+    console.log('INFO tall send gaps', JSON.stringify(tall));
+    check(
+      'sending a tall message keeps the chat at the bottom',
+      tall.every((g) => g <= 2),
+      JSON.stringify(tall),
+    );
+    await shot('s2c-sent-tall-message');
+    await wheelUp();
+    const before = await gap();
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('draft');
+    await sleep(300);
+    check('scrolled up, the chat is left where it is', (await gap()) >= before - 2, `${before} -> ${await gap()}`);
+    await evaluate(
+      `(() => { const s = document.querySelector('.conversation .scroller'); s.scrollTop = s.scrollHeight; return true; })()`,
+    );
+    await sleep(300);
+    for (let line = 0; line < 6; line += 1) {
+      await chord({ key: 'Enter', code: 'Enter', shift: true });
+      await typeText(`line ${line}`);
+    }
+    await sleep(400);
+    check('the bottom stays in view while the message box grows', (await gap()) <= 2, String(await gap()));
+    await shot('s3-tall-draft');
+  } else if (phase === 'question') {
+    const QUESTION =
+      'Clean up the worktrees started by a coordinator once they are finished: the existing Delete merged rule already removes merged worktrees, should a dedicated coordinator action or the coordinator itself handle them instead, given that it changes the saved format and the protocol?';
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    await core.call('pane.openConversation', { paneId, conversationId: null });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    const { groupId } = await core.call('group.create', { name: 'pro' });
+    await core.call('project.move', { projectId, groupId });
+    await sleep(500);
+    const proExpanded = () =>
+      evaluate(
+        `[...document.querySelectorAll('.section-title')].find((x) => x.innerText.trim() === 'pro')?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded') ?? null`,
+      );
+    await clickText('.section-title button', 'pro');
+    await sleep(300);
+    check('the group is collapsed before the agent asks', (await proExpanded()) === 'false');
+    await sendPrompt(
+      `Call the AskUserQuestion tool once, with exactly this question text: "${QUESTION}", header "Cleanup", and the options "Delete merged" and "Coordinator". Do nothing else.`,
+    );
+    const title = await waitFor(
+      'the question dock is shown',
+      `document.querySelector('.dock .title')?.innerText ?? null`,
+      180000,
+    );
+    check('the dock shows the whole question', title === QUESTION, JSON.stringify(title));
+    await sleep(300);
+    check('a group expands when one of its agents starts waiting', (await proExpanded()) === 'true');
+    await shot('q0-group-expanded');
+    const fits = await evaluate(
+      `(() => { const t = document.querySelector('.dock .title'); return { scroll: t.scrollWidth, client: t.clientWidth, height: t.clientHeight }; })()`,
+    );
+    check(
+      'the question wraps instead of being cut',
+      fits.scroll <= fits.client && fits.height > 30,
+      JSON.stringify(fits),
+    );
+    await shot('q1-long-question');
+    await clickText('.dock .icon-button', '');
+    await sleep(300);
+    check(
+      'a collapsed dock keeps the question on one line',
+      await evaluate(`getComputedStyle(document.querySelector('.dock .title')).whiteSpace === 'nowrap'`),
+    );
+    await shot('q2-collapsed');
+  } else if (phase === 'agentsfinish') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const openSettings = async () => {
+      await alt('p', 'KeyP');
+      await typeText('Project settings');
+      await waitFor(
+        'palette offers the project settings',
+        `[...document.querySelectorAll('[role=option]')].some((r) => r.innerText.includes('Project settings'))`,
+        5000,
+      );
+      await chord({ key: 'Enter', code: 'Enter' });
+      await waitFor('project settings shown', `document.querySelector('#project-settings-title') !== null`, 5000);
+    };
+    const field = `[...document.querySelectorAll('.dialog .form-field')].find((f) => f.querySelector('.field-label')?.innerText === 'When every agent has finished')?.querySelector('textarea')`;
+    await openSettings();
+    check('the dialog has the field', await evaluate(`${field} != null`));
+    check('the field starts empty', (await evaluate(`${field}.value`)) === '');
+    await evaluate(`${field}.focus()`);
+    await typeText('Run task release');
+    await shot('a1-when-agents-finish');
+    await clickText('.dialog .primary', 'Save');
+    await waitFor('dialog closed', `document.querySelector('#project-settings-title') === null`, 5000);
+    const saved = (await freshState()).projects.find((p) => p.id === projectId).todoSettings;
+    check('the setting is saved', saved.whenAgentsFinish === 'Run task release', JSON.stringify(saved));
+    await openSettings();
+    check('the dialog shows the saved setting', (await evaluate(`${field}.value`)) === 'Run task release');
+    await evaluate(`${field}.scrollIntoView({ block: 'center' })`);
+    await shot('a2-reopened');
+    await clickText('.dialog .outline', 'Cancel');
+  } else if (phase === 'clear') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    const sessionOf = async () =>
+      (await freshState()).conversations.find((c) => c.id === conversationId).providerSessionId;
+    const menuShown = () => evaluate(`document.querySelector('.slash-menu') !== null`);
+    const chatText = () => evaluate(`document.querySelector('.conversation .scroller')?.innerText ?? ''`);
+    await sendPrompt('Reply with the single word: banana');
+    await waitIdle('the first answer is done');
+    check('the first answer is shown', (await chatText()).toLowerCase().includes('banana'), await chatText());
+    const before = await sessionOf();
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('/cle');
+    await sleep(300);
+    check('typing a slash command opens the menu', await menuShown());
+    await shot('c1-menu');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await sleep(300);
+    check('Esc closes the menu', !(await menuShown()));
+    check(
+      'Esc does not interrupt or clear the draft',
+      (await evaluate(`document.querySelector('.composer .input').innerText.trim()`)) === '/cle',
+    );
+    await typeText('a');
+    await sleep(300);
+    check('editing the command opens the menu again', await menuShown());
+    const scroller = await rectOf('.conversation .scroller');
+    await click(scroller.cx, scroller.cy);
+    await sleep(300);
+    check('a click outside closes the menu', !(await menuShown()));
+    await shot('c2-menu-dismissed');
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('r');
+    await sleep(300);
+    check(
+      'the menu shows /clear first',
+      await evaluate(`document.querySelector('.slash-menu .item.active .name')?.innerText === '/clear'`),
+    );
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitIdle('the clear is done');
+    await sleep(800);
+    check('the menu closes once the command is sent', !(await menuShown()));
+    check(
+      'the message box is empty',
+      (await evaluate(`document.querySelector('.composer .input').innerText.trim()`)) === '',
+    );
+    check(
+      'the chat is empty: no earlier message, no /clear bubble, no turn row',
+      (await evaluate(`document.querySelectorAll('.conversation .bubble, .conversation .turn-status').length`)) === 0 &&
+        !(await chatText()).toLowerCase().includes('banana'),
+      await chatText(),
+    );
+    const after = await sessionOf();
+    check(
+      'the conversation moved to a new Claude session',
+      after !== null && after !== before,
+      `${before} -> ${after}`,
+    );
+    await shot('c3-cleared');
+    await sendPrompt(
+      'What single word did you reply with earlier in this conversation? If there was no earlier reply, reply with the single word: none',
+    );
+    await waitIdle('the answer after the clear is done');
+    const answer = (await chatText()).toLowerCase();
+    check('the agent no longer knows the earlier messages', !answer.includes('banana'), answer);
+    check(
+      'the new turn shows its row',
+      (await evaluate(`document.querySelectorAll('.conversation .turn-status').length`)) === 1,
+    );
+    await shot('c4-after-clear');
+  } else if (phase === 'onefolder') {
+    const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const workspacesDir = path.join(otherDir, 'workspaces');
+    fs.rmSync(workspacesDir, { recursive: true, force: true });
+    run('git init -q -b main');
+    run('git config user.name Ada && git config user.email ada@example.com');
+    fs.writeFileSync(path.join(projectDir, 'a.txt'), 'a\n');
+    run('git add -A && git commit -q -m "Initial commit"');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    const settings = (await freshState()).settings;
+    await core.call('settings.update', {
+      settings: { ...settings, workspaces: { ...settings.workspaces, directory: workspacesDir } },
+    });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const { conversationId: first } = await core.call('pane.openConversation', {
+      paneId: panesOf(activeTabOf(opened).root)[0].id,
+      conversationId: null,
+    });
+    await core.call('conversation.setModel', { conversationId: first, model: 'haiku' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await sendPrompt('Reply with the single word: banana');
+    await waitIdle('the first agent answered and is idle');
+    const conversationOf = async (id) => (await freshState()).conversations.find((c) => c.id === id);
+    check('the first agent has its session', (await conversationOf(first)).providerSessionId !== null);
+
+    const byHand = async (inProject) => {
+      const before = new Set((await freshState()).conversations.map((c) => c.id));
+      await core.call('tab.create', { projectId: inProject });
+      await waitFor('a launcher is shown', `document.querySelector('.launcher .choice') !== null`, 10000);
+      const choice = await evaluate(
+        `(() => { const b = [...document.querySelectorAll('.launcher .choice')].find((x) => x.innerText.includes('Agent')); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+      await click(choice.x, choice.y);
+      await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+      const created = (await freshState()).conversations.find((c) => !before.has(c.id));
+      await core.call('conversation.setModel', { conversationId: created.id, model: 'haiku' });
+      return created.id;
+    };
+    const second = await byHand(projectId);
+    check('the second conversation opens in the main checkout', (await conversationOf(second)).projectId === projectId);
+    await shot('f1-second-opened-in-main');
+    await sendPrompt('Reply with the single word: cherry');
+    const deadline = Date.now() + 60000;
+    let secondState = await conversationOf(second);
+    while (secondState.projectId === projectId && Date.now() < deadline) {
+      await sleep(500);
+      secondState = await conversationOf(second);
+    }
+    const worktreeOf = async (id) => (await freshState()).projects.find((p) => p.id === id);
+    const secondWorktree = await worktreeOf(secondState.projectId);
+    check(
+      'the second conversation moved at its first message to a new worktree of the project',
+      secondWorktree?.worktree?.parentId === projectId &&
+        secondState.cwd === secondWorktree.rootPath &&
+        secondWorktree.rootPath.startsWith(workspacesDir),
+      JSON.stringify({ secondState, secondWorktree }),
+    );
+    check(
+      'the worktree note is the first message',
+      secondWorktree?.worktree?.note === 'Reply with the single word: cherry',
+    );
+    check(
+      'the worktree branches from main',
+      run(`git merge-base --is-ancestor main HEAD && git rev-parse HEAD`, secondWorktree.rootPath).trim() ===
+        run('git rev-parse main').trim(),
+    );
+    await waitIdle('the second agent answered in its worktree');
+    const chat = await evaluate(`document.querySelector('.conversation .scroller')?.innerText ?? ''`);
+    check('the moved conversation shows its message and answer', chat.toLowerCase().includes('cherry'), chat);
+    const state = await freshState();
+    check('the first agent stays in the main checkout', (await conversationOf(first)).projectId === projectId);
+    check(
+      'the worktree shows the conversation in its first tab, active',
+      activeTabOf(state.projects.find((p) => p.id === secondWorktree.id)).root.content?.conversationId === second &&
+        state.activeProjectId === secondWorktree.id,
+    );
+    await shot('f2-second-moved-to-worktree');
+
+    const rowOf = (name) =>
+      evaluate(
+        `(() => { const b = [...document.querySelectorAll('.sidebar .worktree')].find((x) => x.innerText.includes(${JSON.stringify(name)})); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+    await core.call('project.activate', { projectId });
+    await sleep(500);
+    const row = await rowOf(secondWorktree.name);
+    check('the worktree has its row in the sidebar', row !== null);
+    await click(row.x, row.y);
+    await sleep(500);
+    const third = await byHand(secondWorktree.id);
+    await sendPrompt('Reply with the single word: plum');
+    const deadlineThird = Date.now() + 60000;
+    let thirdState = await conversationOf(third);
+    while (thirdState.projectId === secondWorktree.id && Date.now() < deadlineThird) {
+      await sleep(500);
+      thirdState = await conversationOf(third);
+    }
+    const thirdWorktree = await worktreeOf(thirdState.projectId);
+    check(
+      'a conversation opened by hand in the busy worktree gets a new worktree of the project',
+      thirdWorktree?.worktree?.parentId === projectId && thirdWorktree.id !== secondWorktree.id,
+      JSON.stringify(thirdState),
+    );
+    await waitIdle('the third agent answered in its worktree');
+    check(
+      'the busy worktree keeps only its own agent',
+      (await freshState()).conversations
+        .filter((c) => c.projectId === secondWorktree.id)
+        .map((c) => c.id)
+        .join() === second,
+    );
+    await shot('f3-third-moved-to-another-worktree');
+    const sidebar = await rectOf('.sidebar');
+    const { data } = await cdp('Page.captureScreenshot', {
+      format: 'png',
+      clip: { x: sidebar.x, y: sidebar.y, width: sidebar.w, height: Math.min(sidebar.h, 420), scale: 2 },
+    });
+    fs.writeFileSync(path.join(outDir, 'f4-sidebar-zoom.png'), Buffer.from(data, 'base64'));
+  } else if (phase === 'agenttree') {
+    const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const workspacesDir = path.join(otherDir, 'workspaces');
+    fs.rmSync(workspacesDir, { recursive: true, force: true });
+    run('git init -q -b main');
+    run('git config user.name Ada && git config user.email ada@example.com');
+    fs.writeFileSync(path.join(projectDir, 'a.txt'), 'a\n');
+    run('git add -A && git commit -q -m "Initial commit"');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    const settings = (await freshState()).settings;
+    await core.call('settings.update', {
+      settings: { ...settings, workspaces: { ...settings.workspaces, directory: workspacesDir } },
+    });
+    const worktree = async (name) =>
+      (
+        await core.call('worktree.create', {
+          parentId: projectId,
+          name,
+          base: 'main',
+          branch: { kind: 'new', name: null },
+          note: '',
+          runSetup: false,
+        })
+      ).projectId;
+    const autoScroll = await worktree('auto-scroll-after-send');
+    const manual = await worktree('manual-work');
+    const open = async (inProject, name) => {
+      const { paneId } = await core.call('tab.create', { projectId: inProject });
+      const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+      await core.call('conversation.rename', { conversationId, name });
+      return conversationId;
+    };
+    const coordinator = await open(projectId, 'Coordinator · project');
+    const here = await open(projectId, 'Login redirect fix');
+    const away = await open(autoScroll, 'Auto-scroll after send');
+    await open(projectId, 'Plain conversation');
+    await open(manual, 'Own work');
+    await core.call('project.activate', { projectId });
+    await sleep(2000);
+    const stateFile = path.join(stateBase, 'mipa', 'workspace.json');
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    for (const conversation of saved.workspace.conversations) {
+      if (conversation.id === here || conversation.id === away) conversation.coordinatorId = coordinator;
+    }
+    fs.writeFileSync(stateFile, JSON.stringify(saved));
+    const pid = corePid();
+    process.kill(pid, 'SIGKILL');
+    const deadline = Date.now() + 30000;
+    let restarted = false;
+    while (!restarted && Date.now() < deadline) {
+      await sleep(500);
+      try {
+        restarted = corePid() !== pid;
+      } catch {}
+    }
+    check('the app restarted the core', restarted);
+    await waitFor(
+      'the coordinator row shows its agents',
+      `document.querySelectorAll('.ongoing.agents .conversation').length === 2`,
+      15000,
+    );
+    const rows = await evaluate(
+      `[...document.querySelectorAll('.sidebar .ongoing > li > .conversation, .sidebar .worktree')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+    );
+    const agents = await evaluate(
+      `[...document.querySelectorAll('.ongoing.agents .conversation')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+    );
+    console.log('INFO rows', JSON.stringify(rows), 'agents', JSON.stringify(agents));
+    check(
+      'the agents are under their coordinator, the one in a worktree with its badge',
+      JSON.stringify(agents) ===
+        JSON.stringify(['Login redirect fix', 'Auto-scroll after send auto-scroll-after-send']),
+      JSON.stringify(agents),
+    );
+    check(
+      'the worktree shown under its agent has no row of its own',
+      !rows.some((row) => row.startsWith('auto-scroll-after-send')),
+      JSON.stringify(rows),
+    );
+    check(
+      'the other worktree keeps its own conversation',
+      rows.some((row) => row.startsWith('manual-work')) && !rows.some((row) => row.includes('manual-work started by')),
+      JSON.stringify(rows),
+    );
+    await shot('g1-sidebar-tree');
+    const agentRow = await evaluate(
+      `(() => { const b = [...document.querySelectorAll('.ongoing.agents .conversation')].find((x) => x.innerText.includes('auto-scroll-after-send')); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+    );
+    await click(agentRow.x, agentRow.y, 'right');
+    const items = await evaluate(`[...document.querySelectorAll('[role=menuitem]')].map((x) => x.innerText.trim())`);
+    check(
+      'right-clicking the agent opens its worktree menu',
+      items.includes('Copy worktree name'),
+      JSON.stringify(items),
+    );
+    await shot('g3-worktree-menu');
+    await chord({ key: 'Escape', code: 'Escape' });
+    const sidebar = await rectOf('.sidebar');
+    const { data } = await cdp('Page.captureScreenshot', {
+      format: 'png',
+      clip: { x: sidebar.x, y: sidebar.y, width: sidebar.w, height: Math.min(sidebar.h, 420), scale: 2 },
+    });
+    fs.writeFileSync(path.join(outDir, 'g2-sidebar-zoom.png'), Buffer.from(data, 'base64'));
+  } else if (phase === 'working') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'working' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await core.call('conversation.setPermissionMode', { conversationId, mode: 'bypassPermissions' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await sendPrompt(
+      'Run exactly this shell command with the Bash tool, in the foreground, and wait for it: `sleep 20`. Then reply with exactly DONE-WAITING and nothing else.',
+    );
+    const stats = () => evaluate(`document.querySelector('.running .working .stats')?.innerText ?? null`);
+    const first = await waitFor(
+      'the Working row shows the elapsed time and the tokens',
+      `(() => { const t = document.querySelector('.running .working .stats')?.innerText ?? ''; return /tokens/.test(t) && /\\d+s/.test(t) ? t : null; })()`,
+      60000,
+    );
+    console.log('INFO first stats', JSON.stringify(first));
+    await shot('w1-working-stats');
+    await sleep(3000);
+    const later = await stats();
+    console.log('INFO later stats', JSON.stringify(later));
+    const seconds = (text) => Number(/(\d+)s/.exec(String(text))?.[1] ?? -1);
+    check('the elapsed time moves on', seconds(later) > seconds(first), `${first} -> ${later}`);
+    const title = await evaluate(`document.querySelector('.running .working .stats [title]')?.title ?? null`);
+    console.log('INFO tokens title', JSON.stringify(title));
+    check(
+      'the tokens tooltip has the detail',
+      /input .* read from cache .* written to cache .* output/.test(String(title)),
+    );
+    await shot('w2-working-later');
+    await waitIdle('turn done', 120000);
+    check('the Working row is gone', await evaluate(`document.querySelector('.running') === null`));
+    const footer = await evaluate(`[...document.querySelectorAll('.turn .footer')].at(-1)?.innerText ?? null`);
+    console.log('INFO footer', JSON.stringify(footer));
+    check('the finished turn shows its tokens', /tokens/.test(String(footer)));
+    await shot('w3-finished');
+  } else if (phase === 'terminals') {
+    const SEPARATOR = '──────── mipa restarted ────────';
+    const historyDir = path.join(stateBase, 'mipa', 'terminals');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'terminals' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const paneId = panesOf(activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).root)[0].id;
+    const { terminalId } = await core.call('pane.openTerminal', { paneId });
+    core.close();
+    const send = async (data) => {
+      const session = await coreSession();
+      await session.call('terminal.input', { terminalId, data });
+      session.close();
+    };
+    const screen = async () => {
+      const session = await coreSession();
+      const { snapshot } = await session.call('terminal.attach', { terminalId });
+      session.close();
+      return snapshot;
+    };
+    const shown = (text) =>
+      `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes(${JSON.stringify(text)}))`;
+    const restartCore = async (signal) => {
+      const pid = corePid();
+      process.kill(pid, signal);
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        await sleep(300);
+        let next = null;
+        try {
+          next = corePid();
+        } catch {}
+        if (next !== null && next !== pid) {
+          await sleep(1000);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    await send('for i in $(seq 1 200); do echo scroll-line-$i; done; echo before-restart-$((6*7))\r');
+    await waitFor('the first shell ran', shown('before-restart-42'), 15000);
+    await shot('t1-before-restart');
+
+    check('the core restarted after a clean stop', await restartCore('SIGTERM'));
+    await waitFor('the old content is shown after the restart', shown('before-restart-42'), 20000);
+    await waitFor('the restart separator is shown', shown(SEPARATOR), 5000);
+    check(
+      'the saved files were consumed at startup',
+      !fs.existsSync(historyDir) || fs.readdirSync(historyDir).length === 0,
+      fs.existsSync(historyDir) ? JSON.stringify(fs.readdirSync(historyDir)) : '',
+    );
+    await send('echo after-restart-$((5+5))\r');
+    await waitFor('the new shell runs below the separator', shown('after-restart-10'), 15000);
+    const restored = await screen();
+    check('the scrollback was restored', restored.includes('scroll-line-1\r\n'));
+    check(
+      'old content, separator and new shell come in that order',
+      restored.indexOf('before-restart-42') < restored.indexOf(SEPARATOR) &&
+        restored.indexOf(SEPARATOR) < restored.lastIndexOf('after-restart-10'),
+    );
+    await shot('t2-after-restart');
+
+    check('the core restarted after a crash', await restartCore('SIGKILL'));
+    await sleep(2000);
+    const afterCrash = await screen();
+    check(
+      'nothing is restored after a crash',
+      !afterCrash.includes('after-restart-10') && !afterCrash.includes(SEPARATOR),
+      JSON.stringify(afterCrash.slice(0, 300)),
+    );
+    await shot('t3-after-crash');
+  } else if (phase === 'links') {
+    const URL_TEXT = 'http://127.0.0.1:8000/docs';
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { terminalId } = await core.call('pane.openTerminal', { paneId });
+    await sleep(1500);
+    await core.call('terminal.input', {
+      terminalId,
+      data: "clear; printf 'see http://127.0.0.1:%s/docs here\\n' 8000\r",
+    });
+    await waitFor(
+      'the URL is printed',
+      `[...document.querySelectorAll('.xterm-rows > div')].some((r) => r.textContent.includes(${JSON.stringify(`see ${URL_TEXT}`)}))`,
+      10000,
+    );
+    const urlRect = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('.xterm-rows > div')].find((r) => r.textContent.includes(${JSON.stringify(`see ${URL_TEXT}`)}));
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      const start = row.textContent.indexOf(${JSON.stringify(URL_TEXT)});
+      const points = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (const at of [start, start + ${URL_TEXT.length - 1}]) {
+          if (at >= offset && at < offset + node.data.length) {
+            const range = document.createRange();
+            range.setStart(node, at - offset);
+            range.setEnd(node, at - offset + 1);
+            const r = range.getBoundingClientRect();
+            points.push({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+          }
+        }
+        offset += node.data.length;
+      }
+      return points.length === 2 ? { first: points[0], last: points[1] } : null;
+    })()`);
+    if (urlRect === null) throw new Error('URL not located on screen');
+    const middle = { x: (urlRect.first.x + urlRect.last.x) / 2, y: urlRect.first.y };
+    await mouse('mouseMoved', middle.x - 5, middle.y);
+    await mouse('mouseMoved', middle.x, middle.y);
+    await waitFor(
+      'hovering the URL underlines it',
+      `[...document.querySelectorAll('.xterm-rows span')].some((span) => span.textContent.includes('127.0.0.1') && getComputedStyle(span).textDecorationLine.includes('underline'))`,
+      5000,
+    );
+    check(
+      'hovering shows the pointer cursor',
+      await evaluate(`document.querySelector('.xterm-cursor-pointer') !== null`),
+    );
+    await shot('l1-hover');
+    await click(middle.x, middle.y);
+    await sleep(800);
+    check('a plain click does not open the URL', openedUrls().length === 0, JSON.stringify(openedUrls()));
+    await mouse('mouseMoved', urlRect.first.x, urlRect.first.y);
+    await mouse('mousePressed', urlRect.first.x, urlRect.first.y, 'left', 1);
+    await mouse('mouseMoved', middle.x, middle.y, 'left', 1);
+    await mouse('mouseMoved', urlRect.last.x, urlRect.last.y, 'left', 1);
+    await mouse('mouseReleased', urlRect.last.x, urlRect.last.y, 'left', 0);
+    await sleep(500);
+    check(
+      'dragging over the URL selects text',
+      await evaluate(`document.querySelectorAll('.xterm-selection div').length > 0`),
+    );
+    check('dragging over the URL does not open it', openedUrls().length === 0, JSON.stringify(openedUrls()));
+    await shot('l2-selected');
+    await mouse('mouseMoved', middle.x, middle.y);
+    await sleep(300);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp('Input.dispatchMouseEvent', {
+        type,
+        x: middle.x,
+        y: middle.y,
+        button: 'left',
+        buttons: type === 'mousePressed' ? 1 : 0,
+        clickCount: 1,
+        modifiers: 2,
+      });
+    }
+    const deadline = Date.now() + 5000;
+    while (openedUrls().length === 0 && Date.now() < deadline) await sleep(200);
+    check(
+      'Ctrl+click opens the URL in the browser',
+      JSON.stringify(openedUrls()) === JSON.stringify([URL_TEXT]),
+      JSON.stringify(openedUrls()),
+    );
+    await evaluate(`window.mipa.openExternal('file:///etc/passwd')`);
+    await evaluate(`window.mipa.openExternal('javascript:alert(1)')`);
+    await sleep(800);
+    check('the main process opens only http and https URLs', openedUrls().length === 1, JSON.stringify(openedUrls()));
+  } else if (phase === 'background') {
+    const TASK = [
+      'Do exactly this, then end your turn at once without waiting for anything:',
+      '1) call the Bash tool with run_in_background true and the command `node -e "setTimeout(() => {}, 20000)" && echo bg-done`;',
+      '2) call the Agent tool with run_in_background true, subagent_type general-purpose, description "Wait helper" and the prompt',
+      '"Run the Bash command `node -e \\"setTimeout(() => {}, 30000)\\" && echo agent-done` in the foreground and reply with its output.".',
+      'Then reply with exactly STARTED. When a background task notifies you, reply with one short line.',
+    ].join(' ');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await core.call('conversation.setPermissionMode', { conversationId, mode: 'bypassPermissions' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await sendPrompt(TASK);
+    const waiting = await waitFor(
+      'the conversation waits on its background tasks',
+      `document.querySelector('.items .awaiting')?.innerText.trim() ?? null`,
+      120000,
+    );
+    console.log('INFO waiting row', JSON.stringify(waiting));
+    check('the row counts the agent and the command', String(waiting).includes('1 agent, 1 command'), String(waiting));
+    check(
+      'the sidebar shows the background state',
+      await evaluate(`document.querySelector('.ongoing svg.status.background') !== null`),
+    );
+    check('the tab shows the background badge', await evaluate(`document.querySelector('.tab .icon svg') !== null`));
+    check(
+      'both tool cards run in the background',
+      (await evaluate(`document.querySelectorAll('.tool .run.running').length`)) === 2,
+      String(await evaluate(`document.querySelectorAll('.tool .run.running').length`)),
+    );
+    await shot('b1-waiting');
+    await clickText('.tool summary .name', 'Agent');
+    await sleep(500);
+    await shot('b2-agent-card');
+    const done = await waitFor(
+      'every background task ended and the agent replied',
+      `document.querySelector('.items .awaiting') === null && document.querySelector('.status .stop') === null && document.querySelectorAll('.items .task').length >= 2`,
+      180000,
+    );
+    if (done) {
+      await waitIdle('last reply done');
+    }
+    console.log(
+      'INFO task rows',
+      JSON.stringify(await evaluate(`[...document.querySelectorAll('.items .task')].map((t) => t.innerText.trim())`)),
+    );
+    check('no card is left running', (await evaluate(`document.querySelectorAll('.tool .run.running').length`)) === 0);
+    check(
+      'the sidebar no longer shows the background state',
+      await evaluate(`document.querySelector('.ongoing svg.status.background') === null`),
+    );
+    await shot('b3-finished');
+  } else if (phase === 'chrome') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    let servers = null;
+    for (let i = 0; i < 60 && servers === null; i++) {
+      await sleep(500);
+      servers = (await core.call('conversation.mcpServers', { conversationId })).servers;
+    }
+    console.log('INFO mcp servers', JSON.stringify(servers));
+    const chrome = (servers ?? []).find((server) => server.name === 'claude-in-chrome');
+    check('the conversation has the claude-in-chrome server', chrome !== undefined);
+    check('the claude-in-chrome server is connected', chrome?.state === 'connected', chrome?.state);
+    check('the claude-in-chrome server brings its tools', (chrome?.toolCount ?? 0) > 0, String(chrome?.toolCount));
+  } else if (phase === 'suggestion') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    const placeholder = () =>
+      evaluate(`document.querySelector('.composer .placeholder')?.getAttribute('data-placeholder') ?? null`);
+    const inputText = () => evaluate(`document.querySelector('.composer .input').innerText.trim()`);
+    check('the empty box shows the usual placeholder', (await placeholder()) === 'Message Claude');
+    const offered = `(() => { const p = document.querySelector('.composer .placeholder')?.getAttribute('data-placeholder'); return p && p !== 'Message Claude' ? p : null; })()`;
+    const prompts = [
+      'Write a file todo.md listing three short tasks for a tiny command-line calculator in Python.',
+      'Add a fourth task about writing tests to todo.md.',
+      'Reword the first task of todo.md so it is shorter.',
+      'Add a fifth task about packaging to todo.md.',
+    ];
+    let suggestion = null;
+    for (const [turn, prompt] of prompts.entries()) {
+      await sendPrompt(prompt);
+      await waitIdle(`turn ${turn + 1} is done`);
+      const deadline = Date.now() + 20000;
+      while (suggestion === null && Date.now() < deadline) {
+        suggestion = await evaluate(offered);
+        await sleep(250);
+      }
+      if (suggestion !== null) {
+        break;
+      }
+      console.log('INFO no suggestion after turn', turn + 1);
+    }
+    check('a suggested prompt shows in the empty box', suggestion !== null);
+    console.log('INFO suggestion', JSON.stringify(suggestion));
+    await shot('s1-suggestion');
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await chord({ key: 'Tab', code: 'Tab' });
+    check('Tab puts the suggestion in the box', (await inputText()) === suggestion, JSON.stringify(await inputText()));
+    check(
+      'the cursor is after the suggestion',
+      await evaluate(
+        `(() => { const s = getSelection(); const input = document.querySelector('.composer .input'); return s.isCollapsed && input.contains(s.anchorNode) && s.anchorOffset === (s.anchorNode.textContent ?? '').length; })()`,
+      ),
+    );
+    check('the focus stays in the box', await evaluate(`document.activeElement?.closest('.composer') !== null`));
+    await shot('s2-taken-with-tab');
+    await chord({ key: 'a', code: 'KeyA', ctrl: true });
+    await chord({ key: 'Backspace', code: 'Backspace' });
+    check('the suggestion is back once the box is emptied', (await placeholder()) === suggestion);
+    await typeText('x');
+    await sleep(200);
+    check('typing hides the suggestion', (await placeholder()) === null && (await inputText()) === 'x');
+    await chord({ key: 'ArrowRight', code: 'ArrowRight' });
+    check('the right arrow does not replace typed text', (await inputText()) === 'x');
+    await chord({ key: 'Backspace', code: 'Backspace' });
+    await chord({ key: 'ArrowRight', code: 'ArrowRight' });
+    check('the right arrow puts the suggestion in the box', (await inputText()) === suggestion);
+    await shot('s3-taken-with-arrow');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor('a new turn starts', `document.querySelector('.status .stop') !== null`, 15000);
+    check('the suggestion is gone once the next turn starts', (await placeholder()) === 'Message Claude');
+    await shot('s4-next-turn');
+    await waitIdle('the third turn is done');
+  } else {
+    console.log('FAIL unknown phase', phase);
+  }
+  core.close();
+} catch (error) {
+  console.log('ERROR', error.stack);
+} finally {
+  console.log('APPERR', appErr.slice(-1500));
+  app.kill();
+  try {
+    process.kill(corePid());
+  } catch {}
+  await sleep(500);
+  process.exit(0);
+}

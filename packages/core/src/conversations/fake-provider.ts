@@ -1,0 +1,81 @@
+import type { EffortLevel, McpServer, PermissionMode } from '@mipa/protocol';
+import type {
+  AgentProvider,
+  FileRewind,
+  Prompt,
+  ProviderListener,
+  ProviderSession,
+  ProviderSessionOptions,
+} from './provider';
+
+export interface FakeSession {
+  readonly options: ProviderSessionOptions;
+  readonly listener: ProviderListener;
+  readonly prompts: Prompt[];
+  readonly messageIds: string[];
+  readonly calls: string[];
+  closed: boolean;
+}
+
+export const FILES_REWOUND: FileRewind = {
+  canRewind: true,
+  error: null,
+  filesChanged: ['/work/app/a.txt'],
+  insertions: 1,
+  deletions: 2,
+};
+
+export class FakeProvider implements AgentProvider {
+  readonly sessions: FakeSession[] = [];
+  history: AgentProvider['history'] = async () => ({ items: [], images: new Map() });
+  forkPoint: AgentProvider['forkPoint'] = async () => null;
+  latestForkPoint: AgentProvider['latestForkPoint'] = async () => null;
+  mcp: McpServer[] = [];
+  listSessions: AgentProvider['listSessions'] = async () => [];
+  fileRewind: FileRewind = FILES_REWOUND;
+
+  open(options: ProviderSessionOptions, listener: ProviderListener): ProviderSession {
+    const session: FakeSession = { options, listener, prompts: [], messageIds: [], calls: [], closed: false };
+    this.sessions.push(session);
+    return {
+      prompt: (prompt, messageId) => {
+        session.prompts.push(prompt);
+        session.messageIds.push(messageId);
+      },
+      rewindFiles: async (messageId, dryRun) => {
+        session.calls.push(`${dryRun ? 'preview' : 'rewind'}:${messageId}`);
+        return this.fileRewind;
+      },
+      interrupt: async () => {
+        session.calls.push('interrupt');
+      },
+      setModel: async (model) => {
+        session.calls.push(`model:${model}`);
+      },
+      setEffort: async (effort: EffortLevel | null) => {
+        session.calls.push(`effort:${effort}`);
+      },
+      setPermissionMode: async (mode: PermissionMode) => {
+        session.calls.push(`mode:${mode}`);
+      },
+      mcpServers: async () => this.mcp,
+      toggleMcp: async (name, enabled) => {
+        session.calls.push(`mcp:${name}:${enabled ? 'on' : 'off'}`);
+      },
+      reconnectMcp: async (name) => {
+        session.calls.push(`mcp:${name}:reconnect`);
+      },
+      close: () => {
+        session.closed = true;
+      },
+    };
+  }
+
+  get last(): FakeSession {
+    const session = this.sessions.at(-1);
+    if (session === undefined) {
+      throw new Error('no session was opened');
+    }
+    return session;
+  }
+}

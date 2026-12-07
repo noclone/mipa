@@ -1,0 +1,283 @@
+
+### A1 settingSources user+project+local, CLAUDE.md marker
+{
+  "init": {
+    "sessionId": "e3f37867-6c10-438f-997d-dd036de6b523",
+    "model": "claude-haiku-5-5",
+    "cwd": "/home/me/dev/mipa/spikes/agent-sdk-control/workdir/a",
+    "permissionMode": "default",
+    "tools": 32,
+    "mcpServers": [
+      {
+        "name": "clion",
+        "status": "failed",
+        "source": "user"
+      },
+      {
+        "name": "pycharm",
+        "status": "failed",
+        "source": "user"
+      },
+      {
+        "name": "claude.ai Claude Docs",
+        "status": "pending",
+        "source": "claudeai"
+      },
+      {
+        "name": "claude.ai Google Drive",
+        "status": "needs-auth",
+        "source": "claudeai"
+      },
+      {
+        "name": "claude.ai Gmail",
+        "status": "needs-auth",
+        "source": "claudeai"
+      },
+      {
+        "name": "claude.ai Google Calendar",
+        "status": "needs-auth",
+        "source": "claudeai"
+      }
+    ],
+    "slashCommands": 107,
+    "skills": 71,
+    "plugins": 6,
+    "keys": [
+      "type",
+      "subtype",
+      "cwd",
+      "session_id",
+      "tools",
+      "mcp_servers",
+      "model",
+      "permissionMode",
+      "slash_commands",
+      "terminal_slash_commands",
+      "apiKeySource",
+      "claude_code_version",
+      "output_style",
+      "agents",
+      "skills",
+      "plugins",
+      "capabilities",
+      "analytics_disabled",
+      "product_feedback_disabled",
+      "served_by_anthropic",
+      "uuid",
+      "sandbox_enabled",
+      "memory_paths",
+      "scratchpad_path",
+      "original_cwd",
+      "additional_directories",
+      "messaging_socket_path",
+      "fast_mode_state",
+      "fast_mode_disabled_reason",
+      "per_turn_effort_active",
+      "ultrathink_available",
+      "ultrathink_typed_raises",
+      "view_mode",
+      "written_at"
+    ]
+  },
+  "text": "ready",
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "ready",
+    "cost": 0.008154300000000001
+  }
+}
+
+### A2 second turn on the same open query, permission suggestions
+{
+  "types": {
+    "system:session_state_changed": 4,
+    "system:init": 1,
+    "system:status": 2,
+    "stream_event:message_start": 2,
+    "stream_event:content_block_start": 3,
+    "system:thinking_tokens": 2,
+    "stream_event:content_block_delta": 20,
+    "assistant": 3,
+    "stream_event:content_block_stop": 3,
+    "stream_event:message_delta": 2,
+    "stream_event:message_stop": 2,
+    "user": 1,
+    "result": 1
+  },
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "J'ai créé `notes.txt` avec le contenu `hi` dans le dossier du projet. MARKER-42",
+    "cost": 0.01192058
+  },
+  "permissions": [
+    {
+      "toolName": "Write",
+      "suggestions": [
+        {
+          "type": "setMode",
+          "mode": "acceptEdits",
+          "destination": "session"
+        }
+      ],
+      "extraKeys": [
+        "signal",
+        "suggestions",
+        "blockedPath",
+        "decisionReason",
+        "title",
+        "displayName",
+        "description",
+        "defaultToNo",
+        "suppressAlwaysAllowRule",
+        "toolUseID",
+        "agentID",
+        "requestId"
+      ]
+    }
+  ]
+}
+
+### A3 interrupt during streaming
+{
+  "types": {
+    "system:session_state_changed": 2,
+    "system:init": 1,
+    "system:status": 1,
+    "stream_event:message_start": 1,
+    "stream_event:content_block_start": 1,
+    "system:thinking_tokens": 1,
+    "stream_event:content_block_delta": 1,
+    "user": 1,
+    "stream_event:content_block_stop": 1,
+    "stream_event:message_delta": 1,
+    "stream_event:message_stop": 1,
+    "result": 1
+  },
+  "result": {
+    "subtype": "error_during_execution",
+    "isError": true,
+    "cost": 0.012393640000000001
+  },
+  "textLength": 0,
+  "interruptReply": {
+    "still_queued": []
+  },
+  "msToResult": 24
+}
+
+### A4 turn after the interrupt
+{
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "after-interrupt\nMARKER-42",
+    "cost": 0.0129294
+  },
+  "text": "after-interrupt\nMARKER-42"
+}
+
+### A5 after setModel(sonnet)
+{
+  "model": "claude-sonnet-5-5",
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "switched\nMARKER-42",
+    "cost": 0.1880274
+  }
+}
+
+### A6 after setPermissionMode(acceptEdits)
+{
+  "newPermissionRequests": [],
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "J'ai créé `second.txt` avec `ok` dedans. MARKER-42",
+    "cost": 0.1990667
+  },
+  "fileExists": true
+}
+
+### A7 closing the input ends the query
+{
+  "ended": true,
+  "types": {
+    "system:session_state_changed": 1
+  }
+}
+
+### session files
+[
+  "-home-me-dev-mipa-spikes-agent-sdk-control-workdir-a"
+]
+
+### B resume the session from another cwd
+{
+  "init": {
+    "sessionId": "e3f37867-6c10-438f-997d-dd036de6b523",
+    "model": "claude-haiku-5-5",
+    "cwd": "/home/me/dev/mipa/spikes/agent-sdk-control/workdir/b",
+    "permissionMode": "default",
+    "tools": 32,
+    "mcpServers": [
+      {
+        "name": "claude-artifacts",
+        "status": "pending",
+        "source": "dynamic"
+      }
+    ],
+    "slashCommands": 61,
+    "skills": 25,
+    "plugins": 5,
+    "keys": [
+      "type",
+      "subtype",
+      "cwd",
+      "session_id",
+      "tools",
+      "mcp_servers",
+      "model",
+      "permissionMode",
+      "slash_commands",
+      "terminal_slash_commands",
+      "apiKeySource",
+      "claude_code_version",
+      "output_style",
+      "agents",
+      "skills",
+      "plugins",
+      "capabilities",
+      "analytics_disabled",
+      "product_feedback_disabled",
+      "served_by_anthropic",
+      "uuid",
+      "sandbox_enabled",
+      "memory_paths",
+      "scratchpad_path",
+      "original_cwd",
+      "additional_directories",
+      "messaging_socket_path",
+      "fast_mode_state",
+      "fast_mode_disabled_reason",
+      "per_turn_effort_active",
+      "ultrathink_available",
+      "ultrathink_typed_raises",
+      "view_mode",
+      "written_at"
+    ]
+  },
+  "result": {
+    "subtype": "success",
+    "isError": false,
+    "text": "notes.txt",
+    "cost": 0.1999438
+  }
+}
+
+### session files after B
+[
+  "-home-me-dev-mipa-spikes-agent-sdk-control-workdir-a"
+]

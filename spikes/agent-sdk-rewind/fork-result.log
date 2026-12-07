@@ -1,0 +1,117 @@
+
+### a.txt after three turns
+three
+
+### snapshot entries in the original
+3
+
+### A: forkSession function
+{
+  "sessionId": "fcab5c1d-3706-4795-a2e2-3727ef377b04",
+  "snapshotEntries": 0,
+  "userTexts": [
+    {
+      "uuid": "05475ec4-a9d2-4453-b2b6-61d092087339",
+      "text": "Use the Write tool to create a.txt containing exactly: one"
+    },
+    {
+      "uuid": "7d0e2a9b-2cd6-4685-ba9b-162c53bcb2c4",
+      "text": [
+        {
+          "tool_use_id": "toolu_01RFoQdKoes9Ts9jZu4ERTF6",
+          "type": "tool_result",
+          "content": "File created successfully at: /home/me/dev/mipa/spikes/agent-sdk-rewind/fork-workdir/a.txt (file state is current in your context — no need to Read it back)"
+        }
+      ]
+    },
+    {
+      "uuid": "15f8dcf0-4c95-480d-b92b-a674c6be8a3d",
+      "text": "Use the Write tool to overwrite a.txt with exactly: two"
+    },
+    {
+      "uuid": "3a49da37-c8b9-4e27-b875-d9b8627a2f95",
+      "text": [
+        {
+          "tool_use_id": "toolu_01MD3aQ7cowWVwKxuoYHFicy",
+          "type": "tool_result",
+          "content": "The file /home/me/dev/mipa/spikes/agent-sdk-rewind/fork-workdir/a.txt has been updated successfully. (file state is current in your context — no need to Read it back)"
+        }
+      ]
+    }
+  ]
+}
+
+### A: rewindFiles dry run to the forked copy of t2
+{
+  "canRewind": false,
+  "error": "No file checkpoint found for this message."
+}
+
+### A: rewindFiles dry run to the original t2 uuid
+{
+  "canRewind": false,
+  "error": "No file checkpoint found for this message."
+}
+
+### B: resume fork with a chosen id, before any prompt
+{
+  "initSessionId": null,
+  "sameAsChosen": false,
+  "fileExists": false,
+  "messageTypes": []
+}
+
+### B: rewindFiles dry run to t2 before any prompt
+{
+  "canRewind": true,
+  "filesChanged": [
+    "/home/me/dev/mipa/spikes/agent-sdk-rewind/fork-workdir/a.txt"
+  ],
+  "insertions": 1,
+  "deletions": 1
+}
+
+### B: file after closing without a prompt
+{
+  "fileExists": false
+}
+
+### C: same fork options, then one prompt
+{
+  "initSessionId": "dd9b336e-6c39-4939-a004-aa5cc0b65677",
+  "subtype": "success",
+  "fileExists": true
+}
+
+### C: fork transcript
+{
+  "snapshotEntries": 4,
+  "keepsOriginalUuids": [
+    true,
+    true
+  ],
+  "hasT3": false
+}
+
+### C: rewindFiles dry run to t1 in the fork
+{
+  "canRewind": true,
+  "filesChanged": [
+    "/home/me/dev/mipa/spikes/agent-sdk-rewind/fork-workdir/a.txt"
+  ],
+  "insertions": 0,
+  "deletions": 1
+}
+
+### D: plain resume of the fork, rewindFiles dry run to t1
+{
+  "canRewind": true,
+  "filesChanged": [
+    "/home/me/dev/mipa/spikes/agent-sdk-rewind/fork-workdir/a.txt"
+  ],
+  "insertions": 0,
+  "deletions": 1
+}
+
+### original still has t3
+true

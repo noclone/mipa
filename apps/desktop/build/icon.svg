@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>mipa</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2a2e"/><stop offset="1" stop-color="#121214"/></linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb35c"/><stop offset="1" stop-color="#ff6a3d"/></linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)"/>
+  <rect x="16.5" y="16.5" width="479" height="479" rx="107.5" fill="none" stroke="#ffffff" stroke-opacity=".08" stroke-width="1"/>
+  <rect x="96" y="96" width="190" height="320" rx="36" fill="url(#hot)"/>
+  <rect x="306" y="96" width="110" height="150" rx="32" fill="#e8e8ec"/>
+  <rect x="306" y="266" width="110" height="150" rx="32" fill="#6b6b75"/>
+  <path d="M138 196 l44 40 -44 40" fill="none" stroke="#1a1a1c" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

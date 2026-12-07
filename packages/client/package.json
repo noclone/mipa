@@ -1,0 +1,15 @@
+{
+  "name": "@mipa/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./unix-socket": "./src/unix-socket.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mipa/protocol": "*"
+  }
+}

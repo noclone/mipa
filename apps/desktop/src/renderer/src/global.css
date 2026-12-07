@@ -1,0 +1,266 @@
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --bg-sidebar: #262626;
+  --bg-sidebar-item: #303030;
+  --bg-sidebar-active: #353535;
+  --bg-pane: #141414;
+  --bg-terminal: #0f0f0f;
+  --bg-card: #171717;
+  --bg-raised: #1c1c1c;
+  --bg-input: #1a1a1a;
+  --bg-field: #0f0f0f;
+  --bg-chip: #262626;
+  --bg-hover: rgb(255 255 255 / 5%);
+  --bg-selected: #262626;
+  --selection: rgba(255, 255, 255, 0.2);
+  --fg: #f0f0f0;
+  --fg-strong: #ffffff;
+  --fg-soft: #d4d4d4;
+  --fg-muted: #acacac;
+  --fg-faint: #8a8a8a;
+  --fg-dim: #6b6b6b;
+  --border: rgb(255 255 255 / 7%);
+  --border-strong: rgb(255 255 255 / 12%);
+  --border-focus: rgb(255 255 255 / 18%);
+  --ring: rgb(255 255 255 / 35%);
+  --accent: #e5e5e5;
+  --accent-fg: #171717;
+  --waiting: #fe6e00;
+  --waiting-fg: #ffb96d;
+  --waiting-bg: rgb(254 110 0 / 12%);
+  --waiting-border: rgb(254 110 0 / 35%);
+  --running: #fac800;
+  --finished: #54a2ff;
+  --background-work: #b66dff;
+  --success: #00c758;
+  --danger: #fb2c36;
+  --danger-fg: #ff7b82;
+  --danger-bg: rgb(251 44 54 / 10%);
+  --danger-border: rgb(251 44 54 / 25%);
+  --claude: #d97757;
+  --backdrop: rgb(0 0 0 / 45%);
+  --shadow-overlay: 0 24px 60px rgb(0 0 0 / 55%);
+  --shadow-menu: 0 16px 40px rgb(0 0 0 / 50%);
+  --git-added: rgb(129 184 139);
+  --git-deleted: rgb(199 78 57);
+  --git-modified: rgb(226 192 141);
+  --git-untracked: rgb(115 201 145);
+  --git-conflicted: rgb(228 103 107);
+  --graph-selected: rgb(64 64 64);
+  --graph-ref: #3794ff;
+  --graph-remoteRef: #b66dff;
+  --graph-lane1: #ffb000;
+  --graph-lane2: #dc267f;
+  --graph-lane3: #ce9178;
+  --graph-lane4: #40b0a6;
+  --graph-lane5: #b66dff;
+  --diff-added: rgb(0 199 88 / 14%);
+  --diff-removed: rgb(251 44 54 / 14%);
+  --find-match: color-mix(in srgb, #facc15 50%, transparent);
+  --find-match-active: color-mix(in srgb, #fb923c 60%, transparent);
+  --radius-sm: 7px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: #1f1f1f;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 14%) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 24%) padding-box;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 500;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.button.danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.icon-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.field {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-field);
+  color: var(--fg);
+  font: inherit;
+  outline: none;
+}
+
+.field:focus {
+  border-color: var(--ring);
+}
+
+.terminal-host {
+  width: 100%;
+  height: 100%;
+}
+
+html.dragging-columns *,
+html.dragging-rows * {
+  user-select: none;
+}
+
+html.dragging-columns * {
+  cursor: col-resize;
+}
+
+html.dragging-rows * {
+  cursor: row-resize;
+}
+
+html.dragging-item * {
+  user-select: none;
+  cursor: grabbing;
+}
+
+::highlight(chat-find-match) {
+  background-color: var(--find-match);
+  color: inherit;
+}
+
+::highlight(chat-find-active) {
+  background-color: var(--find-match-active);
+  color: inherit;
+}
+
+.git-modified,
+.git-typeChanged {
+  color: var(--git-modified);
+}
+
+.git-added,
+.git-copied {
+  color: var(--git-added);
+}
+
+.git-deleted {
+  color: var(--git-deleted);
+}
+
+.git-untracked,
+.git-renamed {
+  color: var(--git-untracked);
+}
+
+.git-conflicted {
+  color: var(--git-conflicted);
+}

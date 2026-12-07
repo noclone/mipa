@@ -1,0 +1,36 @@
+date: 2026-12-04T12:39:09.170Z
+system node: 24.22.1
+
+== scenario: launcher quit ==
+PASS  launcher is the Electron main process itself  (pid 322902)
+PASS  daemon runs on the Electron binary in Node mode  (electron 45.5.0, node 24.22.3, abi 150)
+PASS  daemon pid matches the spawned child  (pid 322945)
+PASS  pty output streams to the client  (shell pid 322970)
+launcher exited: code=0 signal=null
+PASS  launcher process is gone
+PASS  daemon survives the launcher
+PASS  shell survives the launcher
+PASS  reconnect reaches the same daemon and shell
+PASS  replay buffer holds the earlier output
+PASS  shell state is intact after reconnect
+PASS  resize reaches the pty  (30x100)
+PASS  shutdown stops the daemon and the shell
+PASS  shutdown removes the socket
+
+== scenario: launcher kill ==
+PASS  launcher is the Electron main process itself  (pid 323571)
+PASS  daemon runs on the Electron binary in Node mode  (electron 45.5.0, node 24.22.3, abi 150)
+PASS  daemon pid matches the spawned child  (pid 323614)
+PASS  pty output streams to the client  (shell pid 323637)
+launcher exited: code=null signal=SIGKILL
+PASS  launcher process is gone
+PASS  daemon survives the launcher
+PASS  shell survives the launcher
+PASS  reconnect reaches the same daemon and shell
+PASS  replay buffer holds the earlier output
+PASS  shell state is intact after reconnect
+PASS  resize reaches the pty  (30x100)
+PASS  shutdown stops the daemon and the shell
+PASS  shutdown removes the socket
+
+result: ALL PASS
