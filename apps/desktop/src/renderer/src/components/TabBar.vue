@@ -112,6 +112,8 @@ const create = (): void => {
         :aria-selected="tab.id === project.activeTabId"
         @click="activate(tab.id)"
         @dblclick="keep(tab)"
+        @mousedown.middle.prevent
+        @auxclick.middle.prevent="close(tab)"
         @pointerdown="startDrag($event, tab.id)"
         @contextmenu="menus.openForTab($event, project, tab)"
       >

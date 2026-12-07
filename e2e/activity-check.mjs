@@ -184,7 +184,7 @@ const mouse = async (type, x, y, button = 'left', buttons = 0) =>
   cdp('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
 const click = async (x, y, button = 'left') => {
   await mouse('mouseMoved', x, y);
-  await mouse('mousePressed', x, y, button, button === 'left' ? 1 : 2);
+  await mouse('mousePressed', x, y, button, { left: 1, right: 2, middle: 4 }[button]);
   await mouse('mouseReleased', x, y, button, 0);
   await sleep(250);
 };
@@ -1832,6 +1832,17 @@ try {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });
     await sleep(800);
+    await core.call('tab.create', { projectId });
+    await sleep(800);
+    const extraTab = activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).id;
+    await shot('l0-two-tabs');
+    const extra = await rectOf(`[data-tab-id="${extraTab}"]`);
+    await click(extra.cx, extra.cy, 'middle');
+    await sleep(800);
+    check(
+      'a middle click closes the tab',
+      (await freshState()).projects.find((p) => p.id === projectId).tabs.every((tab) => tab.id !== extraTab),
+    );
     const closedTab = activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).id;
     await shot('l1-before');
     const close = await rectOf('[aria-label="Close the tab"]');
