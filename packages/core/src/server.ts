@@ -340,6 +340,10 @@ const conversationHandlers = (
     await conversations.setEffort(conversationId, effort);
     return {};
   },
+  'conversation.setRemoteControl': async (_client, { conversationId, enabled }) => {
+    await conversations.setRemoteControl(conversationId, enabled);
+    return {};
+  },
   'conversation.setPermissionMode': async (_client, { conversationId, mode }) => {
     await conversations.setPermissionMode(conversationId, mode);
     return {};

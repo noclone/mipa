@@ -21,6 +21,7 @@ import {
   permissionModeOfProject,
   type Question,
   type QuestionAnswer,
+  type RemoteControlStatus,
   type RestartReport,
   type RewindFilesPreview,
   type TokenUsage,
@@ -59,6 +60,7 @@ import type {
   QuestionRequest,
   TurnOutcome,
 } from './provider';
+import type { RemoteControlHub } from './remote-control-hub';
 import { needsPerson, RESUME_FAILED, restartAgent, withAgent } from './restart-report';
 
 export interface ConversationClient {
@@ -103,6 +105,7 @@ export interface ConversationService {
   setModel(conversationId: ConversationId, model: string | null): Promise<void>;
   setEffort(conversationId: ConversationId, effort: EffortLevel | null): Promise<void>;
   setPermissionMode(conversationId: ConversationId, mode: PermissionMode): Promise<void>;
+  setRemoteControl(conversationId: ConversationId, enabled: boolean): Promise<void>;
   markSeen(conversationId: ConversationId): void;
   image(conversationId: ConversationId, itemId: string, index: number): ItemImage;
   rewindPreview(conversationId: ConversationId, messageId: string): Promise<RewindFilesPreview>;
@@ -135,6 +138,7 @@ export interface ConversationManagerOptions {
   readonly machine?: string;
   readonly maxConcurrentResumes?: number;
   beforePrompt?(conversationId: ConversationId, text: string): Promise<void> | null;
+  readonly remoteControl?: RemoteControlHub;
 }
 
 const START_WAIT_MS = 60_000;
@@ -156,6 +160,7 @@ const IDLE: ConversationStatus = {
   suggestion: null,
   tokens: null,
   background: [],
+  remoteControl: null,
 };
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -187,7 +192,9 @@ const sameStatus = (left: ConversationStatus, right: ConversationStatus): boolea
   left.reminder?.id === right.reminder?.id &&
   left.suggestion === right.suggestion &&
   JSON.stringify(left.tokens) === JSON.stringify(right.tokens) &&
-  JSON.stringify(left.background) === JSON.stringify(right.background);
+  JSON.stringify(left.background) === JSON.stringify(right.background) &&
+  left.remoteControl?.state === right.remoteControl?.state &&
+  left.remoteControl?.error === right.remoteControl?.error;
 
 const conversationExists = (state: WorkspaceState, conversationId: ConversationId): boolean =>
   state.conversations.some((conversation) => conversation.id === conversationId);
@@ -338,6 +345,7 @@ export class ConversationManager implements ConversationService {
   #restart: RestartReport = { automatic: false, agents: [] };
   readonly #usageListeners = new Set<UsageListener>();
   readonly #usage = new Map<UsageWindow['kind'], UsageWindow>();
+  readonly #remoteControl = new Map<ConversationId, RemoteControlStatus>();
   #knownConversations = new Set<ConversationId>();
   #unsubscribeClipboard: (() => void) | null = null;
 
@@ -353,6 +361,11 @@ export class ConversationManager implements ConversationService {
       this.#options.clipboard?.subscribe((conversationId, entry) => this.#copied(conversationId, entry)) ?? null;
     this.#warmVisible(this.#workspace.state);
     this.#resumeInterrupted();
+    for (const conversation of this.#workspace.state.conversations) {
+      if (conversation.remoteControlSessionId !== null) {
+        this.#options.remoteControl?.connect(conversation.id, conversation.remoteControlSessionId, null);
+      }
+    }
   }
 
   dispose(): void {
@@ -391,6 +404,14 @@ export class ConversationManager implements ConversationService {
   }
 
   async prompt(conversationId: ConversationId, prompt: Prompt): Promise<void> {
+    await this.#prompt(conversationId, prompt, null);
+  }
+
+  async promptFromRemote(conversationId: ConversationId, prompt: Prompt, messageId: string): Promise<void> {
+    await this.#prompt(conversationId, prompt, messageId);
+  }
+
+  async #prompt(conversationId: ConversationId, prompt: Prompt, remoteMessageId: string | null): Promise<void> {
     const runtime = await this.#loaded(conversationId);
     const moving = this.#options.beforePrompt?.(conversationId, prompt.text) ?? null;
     if (moving !== null) {
@@ -403,7 +424,7 @@ export class ConversationManager implements ConversationService {
       this.#closeInterruption(runtime);
       this.#changeRestart(conversationId, () => null);
     }
-    await this.#send(runtime, conversation, prompt, true);
+    await this.#send(runtime, conversation, prompt, true, remoteMessageId);
   }
 
   async continueInterrupted(conversationId: ConversationId): Promise<void> {
@@ -524,10 +545,16 @@ export class ConversationManager implements ConversationService {
     await Promise.all(Array.from({ length: limit }, work));
   }
 
-  async #send(runtime: Runtime, conversation: Conversation, prompt: Prompt, names: boolean): Promise<void> {
+  async #send(
+    runtime: Runtime,
+    conversation: Conversation,
+    prompt: Prompt,
+    names: boolean,
+    remoteMessageId: string | null = null,
+  ): Promise<void> {
     const conversationId = runtime.id;
     const now = this.#options.now();
-    const messageId = this.#options.newId();
+    const messageId = remoteMessageId ?? this.#options.newId();
     const images = prompt.attachments.flatMap((attachment) =>
       attachment.kind === 'image' ? [{ mediaType: attachment.mediaType, data: attachment.data }] : [],
     );
@@ -538,7 +565,11 @@ export class ConversationManager implements ConversationService {
       type: 'item',
       item: { kind: 'user', id: messageId, text: prompt.text, at: now, attachments: promptAttachments(prompt) },
     });
-    this.#sessionFor(runtime, conversation).prompt(prompt, messageId);
+    const session = this.#sessionFor(runtime, conversation);
+    if (remoteMessageId === null) {
+      this.#options.remoteControl?.prompted(conversationId, messageId, prompt);
+    }
+    session.prompt(prompt, messageId);
     this.#options.interruptions?.turnStarted(conversationId);
     await this.#updateConversation(conversationId, (current) => ({
       ...current,
@@ -610,6 +641,7 @@ export class ConversationManager implements ConversationService {
       permissionMode: source.permissionMode,
       lastActiveAt: this.#options.now(),
       coordinatorId: null,
+      remoteControlSessionId: null,
     };
     await this.#workspace.update(
       (state) => placeConversation(state, { newId: this.#options.newId }, conversationId, created, placement).events,
@@ -697,6 +729,7 @@ export class ConversationManager implements ConversationService {
             permissionMode: permissionModeOfProject(state, projectId),
             lastActiveAt: info.lastActiveAt,
             coordinatorId: null,
+            remoteControlSessionId: null,
           },
         },
       ];
@@ -725,6 +758,49 @@ export class ConversationManager implements ConversationService {
     requireConversation(this.#workspace.state, conversationId);
     await this.#updateConversation(conversationId, (current) => ({ ...current, permissionMode: mode }));
     await this.#runtimes.get(conversationId)?.current?.session?.setPermissionMode(mode);
+  }
+
+  async setRemoteControl(conversationId: ConversationId, enabled: boolean): Promise<void> {
+    const hub = this.#options.remoteControl;
+    if (hub === undefined) {
+      throw new CommandError('conflict', 'remote control is not available');
+    }
+    const conversation = requireConversation(this.#workspace.state, conversationId);
+    if (!enabled) {
+      if (conversation.remoteControlSessionId === null) {
+        return;
+      }
+      await this.#updateConversation(conversationId, (current) => ({ ...current, remoteControlSessionId: null }));
+      await hub.disconnect(conversationId);
+      this.remoteControlChanged(conversationId, null);
+      return;
+    }
+    if (conversation.remoteControlSessionId !== null) {
+      hub.connect(conversationId, conversation.remoteControlSessionId, null);
+      return;
+    }
+    this.remoteControlChanged(conversationId, { state: 'connecting', error: null });
+    let sessionId: string;
+    try {
+      sessionId = await hub.create(conversation);
+    } catch (error) {
+      this.remoteControlChanged(conversationId, null);
+      throw error;
+    }
+    await this.#updateConversation(conversationId, (current) => ({ ...current, remoteControlSessionId: sessionId }));
+    hub.connect(conversationId, sessionId, conversation.providerSessionId);
+  }
+
+  remoteControlChanged(conversationId: ConversationId, status: RemoteControlStatus | null): void {
+    if (status === null) {
+      this.#remoteControl.delete(conversationId);
+    } else {
+      this.#remoteControl.set(conversationId, status);
+    }
+    const runtime = this.#runtimes.get(conversationId);
+    if (runtime !== undefined) {
+      this.#setStatus(runtime, { remoteControl: status });
+    }
   }
 
   markSeen(conversationId: ConversationId): void {
@@ -820,6 +896,7 @@ export class ConversationManager implements ConversationService {
     let runtime = this.#runtimes.get(conversationId);
     if (runtime === undefined) {
       runtime = new Runtime(conversationId, (created) => this.#loadHistory(created, conversation));
+      runtime.status = { ...runtime.status, remoteControl: this.#remoteControl.get(conversationId) ?? null };
       this.#runtimes.set(conversationId, runtime);
     }
     await runtime.loading;
@@ -878,6 +955,7 @@ export class ConversationManager implements ConversationService {
         permissionMode: conversation.permissionMode,
         tools: [],
         ...this.#agentOptions(runtime.id, conversation),
+        mirror: null,
       },
       DETACHED_LISTENER,
     );
@@ -1071,6 +1149,7 @@ export class ConversationManager implements ConversationService {
         permissionMode: conversation.permissionMode,
         tools: this.#options.tools?.(runtime.id) ?? [],
         ...this.#agentOptions(runtime.id, conversation),
+        mirror: this.#options.remoteControl?.mirror(runtime.id) ?? null,
       },
       this.#listener(runtime, handle),
     );
@@ -1258,6 +1337,7 @@ export class ConversationManager implements ConversationService {
 
   #settle(runtime: Runtime, requestId: string, answer: PermissionAnswer | QuestionAnswer | 'cancelled'): void {
     runtime.pending.delete(requestId);
+    this.#options.remoteControl?.settled(runtime.id, requestId);
     if (runtime.pending.size === 0) {
       this.#options.interruptions?.waiting(runtime.id, null);
     }
@@ -1404,6 +1484,8 @@ export class ConversationManager implements ConversationService {
     for (const conversationId of this.#knownConversations) {
       if (!known.has(conversationId)) {
         void this.#options.clipboard?.forget(conversationId).catch(() => undefined);
+        this.#remoteControl.delete(conversationId);
+        void this.#options.remoteControl?.disconnect(conversationId).catch(() => undefined);
       }
     }
     this.#knownConversations = known;

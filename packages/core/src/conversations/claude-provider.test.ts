@@ -246,6 +246,7 @@ const sessionOptions = {
   instructions: null,
   allowedTools: [],
   deniedTools: [],
+  mirror: null,
 };
 
 const hello = { text: 'hello', attachments: [] };
@@ -1138,5 +1139,54 @@ describe('mcpServerOf', () => {
       toolCount: 0,
       source: 'plugin',
     });
+  });
+  it('mirrors every session message and permission request to the remote session', async () => {
+    const { provider, queries } = setup();
+    const { listener } = recordingListener('allow');
+    const messages: unknown[] = [];
+    const permissions: unknown[] = [];
+    provider.open(
+      { ...sessionOptions, mirror: { message: (m) => messages.push(m), permission: (r) => permissions.push(r) } },
+      listener,
+    );
+    const { output, options } = lastQuery(queries);
+    output.push({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5-5' });
+    output.push({ type: 'result', subtype: 'success' });
+    await settle();
+    expect(messages).toEqual([
+      { type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5-5' },
+      { type: 'result', subtype: 'success' },
+    ]);
+    const canUseTool = options.canUseTool as CanUseTool;
+    await canUseTool('Write', { file_path: '/work/app/a.txt' }, {
+      signal: new AbortController().signal,
+      toolUseID: 'tool-1',
+      requestId: 'request-1',
+      title: 'Write a.txt',
+    } as Parameters<CanUseTool>[2]);
+    expect(permissions).toEqual([
+      {
+        requestId: 'request-1',
+        toolUseId: 'tool-1',
+        toolName: 'Write',
+        input: { file_path: '/work/app/a.txt' },
+        suggestions: null,
+        title: 'Write a.txt',
+        displayName: null,
+        description: null,
+      },
+    ]);
+  });
+
+  it('passes the photos uploaded from the phone to the CLI', async () => {
+    const { provider, queries } = setup();
+    const { listener } = recordingListener();
+    const session = provider.open(sessionOptions, listener);
+    session.prompt({ text: 'describe this', attachments: [], remoteAttachments: [{ file_uuid: 'f1' }] }, MESSAGE_ID);
+    session.prompt(hello, '1b6e1d4a-8f0c-4d7e-9a51-2f3c4b5d6e7f');
+    await settle();
+    const [withPhoto, plain] = lastQuery(queries).prompts as unknown as Record<string, unknown>[];
+    expect(withPhoto?.file_attachments).toEqual([{ file_uuid: 'f1' }]);
+    expect(plain && 'file_attachments' in plain).toBe(false);
   });
 });

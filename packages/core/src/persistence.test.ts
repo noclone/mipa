@@ -56,6 +56,7 @@ const conversation: Conversation = {
   permissionMode: 'acceptEdits',
   lastActiveAt: 1234,
   coordinatorId: null,
+  remoteControlSessionId: null,
 };
 
 const conversationTab: Tab = {
@@ -134,7 +135,7 @@ describe('loadWorkspace', () => {
   it('writes the agreed format', () => {
     expect(JSON.parse(serializeWorkspace(sample()))).toEqual({
       format: 'mipa-workspace',
-      version: 16,
+      version: 17,
       workspace: {
         projects: [
           {
@@ -196,6 +197,7 @@ describe('loadWorkspace', () => {
             permissionMode: 'acceptEdits',
             lastActiveAt: 1234,
             coordinatorId: null,
+            remoteControlSessionId: null,
           },
         ],
         settings: {
@@ -617,7 +619,7 @@ describe('loadWorkspace', () => {
   });
 
   it('refuses a file from a newer mipa and leaves it untouched', async () => {
-    const newer = JSON.stringify({ format: 'mipa-workspace', version: 17, workspace: {} });
+    const newer = JSON.stringify({ format: 'mipa-workspace', version: 18, workspace: {} });
     await writeRaw(newer);
     await expect(loadWorkspace(filePath)).rejects.toBeInstanceOf(NewerWorkspaceFormatError);
     expect(await readFile(filePath, 'utf8')).toBe(newer);

@@ -28,6 +28,8 @@ export {
   QuestionAnswer,
   QuestionAnswers,
   QuestionOption,
+  RemoteControlState,
+  RemoteControlStatus,
   RestartAgent,
   RestartAgentState,
   RestartReport,

@@ -139,6 +139,7 @@ describe('tabLabel', () => {
       effort: null,
       lastActiveAt: 0,
       coordinatorId: null,
+      remoteControlSessionId: null,
     };
     const conversationTab: Tab = {
       id: 't' as TabId,

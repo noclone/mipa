@@ -72,10 +72,10 @@ tasks:
       - task: test
 
   e2e:
-    desc: "Build, then run one end-to-end phase in an isolated mipa (task e2e -- <phase>: remote, base, move, restart, clipboard, worktrees, groups, subgroups, hookenv, nvim, reminder, resume, palette, todo, codecopy, todoimages, question, scroll, agentsfinish, agenttree, lasttab, clear, onefolder, working, terminals, links, background, chrome, suggestion)"
+    desc: "Build, then run one end-to-end phase in an isolated mipa (task e2e -- <phase>: remote, base, move, restart, clipboard, worktrees, groups, subgroups, hookenv, nvim, reminder, resume, palette, todo, codecopy, todoimages, question, scroll, agentsfinish, agenttree, lasttab, clear, onefolder, working, terminals, links, background, chrome, suggestion, remotecontrol)"
     preconditions:
       - sh: test -n "{{.CLI_ARGS}}"
-        msg: "Name the phase: task e2e -- <phase> (remote, base, move, restart, clipboard, worktrees, groups, subgroups, hookenv, nvim, reminder, resume, palette, todo, codecopy, todoimages, question, scroll, agentsfinish, agenttree, lasttab, clear, onefolder, working, terminals, links, background, chrome, suggestion)"
+        msg: "Name the phase: task e2e -- <phase> (remote, base, move, restart, clipboard, worktrees, groups, subgroups, hookenv, nvim, reminder, resume, palette, todo, codecopy, todoimages, question, scroll, agentsfinish, agenttree, lasttab, clear, onefolder, working, terminals, links, background, chrome, suggestion, remotecontrol)"
       - sh: command -v weston
         msg: "The e2e phases run in a headless weston: install it (sudo apt install weston)"
     cmds:

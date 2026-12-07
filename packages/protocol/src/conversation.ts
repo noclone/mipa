@@ -249,6 +249,15 @@ export const SessionReminder = z.object({
 });
 export type SessionReminder = z.infer<typeof SessionReminder>;
 
+export const RemoteControlState = z.enum(['connecting', 'online', 'needsLogin', 'replaced', 'failed']);
+export type RemoteControlState = z.infer<typeof RemoteControlState>;
+
+export const RemoteControlStatus = z.object({
+  state: RemoteControlState,
+  error: z.string().min(1).nullable(),
+});
+export type RemoteControlStatus = z.infer<typeof RemoteControlStatus>;
+
 export const ConversationStatus = z.object({
   activity: ConversationActivity,
   attention: z.boolean(),
@@ -260,6 +269,7 @@ export const ConversationStatus = z.object({
   suggestion: z.string().min(1).nullable(),
   tokens: TokenUsage.nullable(),
   background: z.array(BackgroundTask),
+  remoteControl: RemoteControlStatus.nullable(),
 });
 export type ConversationStatus = z.infer<typeof ConversationStatus>;
 

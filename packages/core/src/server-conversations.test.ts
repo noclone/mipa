@@ -197,6 +197,7 @@ describe('conversation methods over the socket', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
   });
 

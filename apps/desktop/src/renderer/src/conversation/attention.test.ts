@@ -36,6 +36,7 @@ const conversation = (conversationId: string, projectId: string): Conversation =
   effort: null,
   lastActiveAt: 0,
   coordinatorId: null,
+  remoteControlSessionId: null,
 });
 
 const tab = (tabId: string, conversations: string[], zoomed: number | null = null): Tab => {
@@ -80,6 +81,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       b: {
         activity: 'running',
@@ -92,6 +94,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       c: {
         activity: 'idle',
@@ -104,6 +107,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     const after = statuses({
@@ -118,6 +122,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       b: {
         activity: 'idle',
@@ -130,6 +135,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       c: {
         activity: 'idle',
@@ -142,6 +148,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       d: {
         activity: 'running',
@@ -154,6 +161,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     expect(attentionChanges(before, after)).toEqual([
@@ -176,6 +184,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     const finished = statuses({
@@ -190,6 +199,7 @@ describe('attentionChanges', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     expect(attentionChanges(waiting, finished)).toEqual([{ conversationId: 'a', reason: 'finished' }]);
@@ -241,6 +251,7 @@ describe('where attention shows', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
     c: {
       activity: 'waiting',
@@ -253,6 +264,7 @@ describe('where attention shows', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
     d: {
       activity: 'idle',
@@ -265,6 +277,7 @@ describe('where attention shows', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
   });
 
@@ -300,6 +313,7 @@ describe('background badge', () => {
     suggestion: null,
     tokens: null,
     background: [{ id: 'b1', kind: 'command', label: 'npm test', toolUseId: 'tool-1' }],
+    remoteControl: null,
   };
 
   it('marks an idle conversation that waits on background tasks', () => {

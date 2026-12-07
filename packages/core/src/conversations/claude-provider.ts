@@ -191,12 +191,14 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   #closed = false;
 
   push(prompt: Prompt, uuid: UUID): void {
+    const remoteAttachments = prompt.remoteAttachments ?? [];
     this.#queue.push({
       type: 'user',
       message: { role: 'user', content: promptContent(prompt) },
       parent_tool_use_id: null,
       origin: { kind: 'human' },
       uuid,
+      ...(remoteAttachments.length === 0 ? {} : { file_attachments: [...remoteAttachments] }),
     });
     this.#wake?.();
   }
@@ -326,6 +328,16 @@ export class ClaudeProvider implements AgentProvider {
     });
     const background = new ClaudeBackground(transcript, listener, () => (this.#options.now ?? Date.now)());
     const canUseTool: CanUseTool = async (toolName, input, extra) => {
+      options.mirror?.permission({
+        requestId: extra.requestId ?? extra.toolUseID,
+        toolUseId: extra.toolUseID,
+        toolName,
+        input,
+        suggestions: extra.suggestions ?? null,
+        title: extra.title ?? null,
+        displayName: extra.displayName ?? null,
+        description: extra.description ?? null,
+      });
       const questions = toolName === ASK_USER_QUESTION ? parseQuestions(input) : null;
       if (questions !== null) {
         const answer = await listener.question(
@@ -417,6 +429,7 @@ export class ClaudeProvider implements AgentProvider {
 
     const run = async (): Promise<void> => {
       for await (const message of session) {
+        options.mirror?.message(message);
         if (background.consume(message)) {
           continue;
         }

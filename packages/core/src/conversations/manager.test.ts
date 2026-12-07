@@ -155,6 +155,7 @@ describe('ConversationManager', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     expect(provider.sessions).toHaveLength(0);
@@ -280,6 +281,7 @@ describe('ConversationManager', () => {
       instructions: null,
       allowedTools: [],
       deniedTools: [],
+      mirror: null,
     });
     expect(provider.last.prompts).toEqual([textPrompt('fix the build\nplease')]);
     expect(client.updates).toEqual([
@@ -309,6 +311,7 @@ describe('ConversationManager', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     ]);
 
@@ -327,6 +330,7 @@ describe('ConversationManager', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     ]);
     await manager.prompt(conversationId, textPrompt('and the tests'));
@@ -425,6 +429,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     const [first = ''] = provider.last.messageIds;
     await manager.rewind(conversationId, first, { conversation: true, files: false });
@@ -501,6 +506,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     manager.markSeen(conversationId);
     expect(statuses.at(-1)).toEqual([
@@ -516,6 +522,7 @@ describe('ConversationManager', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     ]);
   });
@@ -603,6 +610,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     expect(client.updates.at(-1)).toEqual({
       type: 'item',
@@ -632,6 +640,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     expect(() => manager.answerPermission(conversationId, 'r1', 'deny')).toThrow(CommandError);
   });
@@ -672,6 +681,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     expect(client.updates.at(-1)).toEqual({
       type: 'item',
@@ -709,6 +719,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     expect(() => manager.answerQuestion(conversationId, 'q1', { kind: 'declined' })).toThrow(CommandError);
   });
@@ -814,6 +825,7 @@ describe('ConversationManager', () => {
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     });
     manager.markSeen(conversationId);
     expect(manager.statuses().has(conversationId)).toBe(false);
@@ -947,6 +959,7 @@ describe('ConversationManager', () => {
       permissionMode: 'default',
       lastActiveAt: 10,
       coordinatorId: null,
+      remoteControlSessionId: null,
     });
     const project = workspace.state.projects.find((candidate) => candidate.id === projectId);
     const tab = project?.tabs.find((candidate) => candidate.id === project.activeTabId);

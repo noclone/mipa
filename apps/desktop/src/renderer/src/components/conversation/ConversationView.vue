@@ -55,6 +55,7 @@ const status = computed(
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
 );
 const threads = computed(() => threadItems(host.items));

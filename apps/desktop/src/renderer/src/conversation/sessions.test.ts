@@ -23,6 +23,7 @@ const conversation = (id: string, lastActiveAt: number, changes: Partial<Convers
   effort: null,
   lastActiveAt,
   coordinatorId: null,
+  remoteControlSessionId: null,
   ...changes,
 });
 
@@ -66,6 +67,7 @@ const statuses = new Map<ConversationId, ConversationStatus>([
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
   ],
   [
@@ -81,6 +83,7 @@ const statuses = new Map<ConversationId, ConversationStatus>([
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
   ],
   [
@@ -96,6 +99,7 @@ const statuses = new Map<ConversationId, ConversationStatus>([
       suggestion: null,
       tokens: null,
       background: [],
+      remoteControl: null,
     },
   ],
 ]);
@@ -125,6 +129,7 @@ describe('sessionItems with background work', () => {
       suggestion: null,
       tokens: null,
       background: [{ id: 'b1', kind: 'command', label: 'npm test', toolUseId: null }],
+      remoteControl: null,
     };
     const items = sessionItems(state, new Map([...statuses, ['old' as ConversationId, awaiting]]), null);
     expect(items.at(-1)).toEqual({

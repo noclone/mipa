@@ -162,6 +162,7 @@ export const conversationHandlers: Handlers<
         permissionMode: permissionModeOfProject(state, location.project.id),
         lastActiveAt: context.now(),
         coordinatorId: null,
+        remoteControlSessionId: null,
       };
       return {
         result: { conversationId: conversation.id },

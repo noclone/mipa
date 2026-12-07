@@ -25,6 +25,7 @@ const conversation = (conversationId: string, projectId: string): Conversation =
   effort: null,
   lastActiveAt: 0,
   coordinatorId: null,
+  remoteControlSessionId: null,
 });
 
 const state: WorkspaceState = {
@@ -58,6 +59,7 @@ const statuses = (entries: Record<string, [ConversationActivity, boolean]>) =>
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     ]),
   );

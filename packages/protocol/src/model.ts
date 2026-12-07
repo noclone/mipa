@@ -159,6 +159,7 @@ export const Conversation = z.object({
   permissionMode: PermissionMode,
   lastActiveAt: z.number().int().nonnegative(),
   coordinatorId: ConversationId.nullable().default(null),
+  remoteControlSessionId: z.string().min(1).nullable().default(null),
 });
 export type Conversation = z.infer<typeof Conversation>;
 

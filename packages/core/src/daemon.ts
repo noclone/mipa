@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
-import type { ConversationId, ConversationStatus, ProjectId } from '@mipa/protocol';
+import { type ConversationId, type ConversationStatus, Name, type ProjectId } from '@mipa/protocol';
 import { createAgentTools } from './conversations/agent-tools';
 import { ClaudeProvider } from './conversations/claude-provider';
 import { ClipboardLog } from './conversations/clipboard-log';
@@ -15,6 +15,7 @@ import { FileManager } from './files';
 import { GitManager } from './git';
 import { corePidPath, coreSocketPath, type DaemonPaths } from './paths';
 import { type LoadedWorkspace, loadWorkspace, WorkspaceStore } from './persistence';
+import { type BridgeClient, createRemoteControl, type RemoteConversations } from './remote-control';
 import { type CoreServer, listen } from './server';
 import { TerminalHistoryStore } from './terminal-history';
 import { TerminalManager } from './terminals';
@@ -77,6 +78,7 @@ export const startDaemon = async (
   paths: DaemonPaths,
   log: (message: string) => void = (message) => console.error(message),
   provider: AgentProvider = claudeProvider(),
+  bridgeClient?: BridgeClient,
 ): Promise<RunningDaemon> => {
   const socketPath = coreSocketPath(paths.runtimeDir);
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
@@ -139,8 +141,35 @@ export const startDaemon = async (
       createWorktree: createAgentWorktree,
       newId: randomUUID,
     });
+    const remoteConversations = (): RemoteConversations => ({
+      promptFromRemote: (conversationId, prompt, messageId) =>
+        conversations.promptFromRemote(conversationId, prompt, messageId),
+      interrupt: (conversationId) => conversations.interrupt(conversationId),
+      answerPermission: (conversationId, requestId, answer) =>
+        conversations.answerPermission(conversationId, requestId, answer),
+      answerQuestion: (conversationId, requestId, answer) =>
+        conversations.answerQuestion(conversationId, requestId, answer),
+      setModel: (conversationId, model) => conversations.setModel(conversationId, model),
+      setPermissionMode: (conversationId, mode) => conversations.setPermissionMode(conversationId, mode),
+      rename: async (conversationId, title) => {
+        const name = Name.safeParse(title.slice(0, 200));
+        if (name.success) {
+          await workspace.execute('conversation.rename', { conversationId, name: name.data });
+        }
+      },
+      remoteControlChanged: (conversationId, status) => conversations.remoteControlChanged(conversationId, status),
+      subscribeStatus: (listener) => conversations.subscribeStatus(listener),
+    });
+    const remoteControl = await createRemoteControl({
+      stateDir: paths.stateDir,
+      env: childEnvironment(process.env),
+      conversations: remoteConversations,
+      log,
+      ...(bridgeClient === undefined ? {} : { client: bridgeClient }),
+    });
     const conversations = new ConversationManager(workspace, {
       provider,
+      remoteControl,
       beforePrompt: (conversationId, text): Promise<void> | null => agentFolders.beforePrompt(conversationId, text),
       newId: randomUUID,
       now: Date.now,
@@ -204,6 +233,7 @@ export const startDaemon = async (
       worktrees.dispose();
       files.dispose();
       git.dispose();
+      await remoteControl.dispose();
       conversations.dispose();
       terminals.dispose();
       throw error;
@@ -223,6 +253,7 @@ export const startDaemon = async (
           worktrees.dispose();
           files.dispose();
           git.dispose();
+          await remoteControl.dispose();
           conversations.dispose();
           await terminalHistory.save(terminals.saveScreens());
           terminals.dispose();

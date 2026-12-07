@@ -2936,6 +2936,56 @@ try {
     check('the suggestion is gone once the next turn starts', (await placeholder()) === 'Message Claude');
     await shot('s4-next-turn');
     await waitIdle('the third turn is done');
+  } else if (phase === 'remotecontrol') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    const toggle = `document.querySelector('.composer .remote-control')`;
+    const toggleState = () =>
+      evaluate(
+        `(() => { const b = ${toggle}; return b ? { pressed: b.getAttribute('aria-pressed'), tone: [...b.classList].find((c) => ['off', 'pending', 'online', 'problem'].includes(c)) ?? null, label: b.getAttribute('title') } : null; })()`,
+      );
+    const off = await toggleState();
+    console.log('INFO toggle off', JSON.stringify(off));
+    check(
+      'the phone button shows in the composer, off',
+      off?.pressed === 'false' && off?.tone === 'off',
+      JSON.stringify(off),
+    );
+    await shot('rc1-off');
+    const button = await rectOf('.composer .remote-control');
+    await click(button.cx, button.cy);
+    const online = await waitFor(
+      'the conversation is online in the Claude app',
+      `${toggle}?.classList.contains('online') ?? false`,
+      30000,
+    );
+    const remoteSessionId = (await freshState()).conversations.find(
+      (c) => c.id === conversationId,
+    )?.remoteControlSessionId;
+    console.log('INFO remote session', remoteSessionId, JSON.stringify(await toggleState()));
+    check(
+      'the conversation remembers its claude.ai session',
+      typeof remoteSessionId === 'string' && remoteSessionId.startsWith('cse_'),
+    );
+    if (online) {
+      await shot('rc2-online');
+      await sendPrompt('Reply with the single word mirrored.');
+      await waitIdle('the mirrored turn is done', 120000);
+      check('the toggle stays online after a turn', (await toggleState())?.tone === 'online');
+      await shot('rc3-after-turn');
+    }
+    const again = await rectOf('.composer .remote-control');
+    await click(again.cx, again.cy);
+    await waitFor('the toggle is off again', `${toggle}?.getAttribute('aria-pressed') === 'false'`, 15000);
+    const after = (await freshState()).conversations.find((c) => c.id === conversationId)?.remoteControlSessionId;
+    check('the conversation forgets its claude.ai session', after === null, String(after));
+    await shot('rc4-off-again');
   } else {
     console.log('FAIL unknown phase', phase);
   }

@@ -400,6 +400,10 @@ export const methods = {
     params: z.object({ conversationId: ConversationId, mode: PermissionMode }),
     result: Empty,
   },
+  'conversation.setRemoteControl': {
+    params: z.object({ conversationId: ConversationId, enabled: z.boolean() }),
+    result: Empty,
+  },
   'conversation.markSeen': {
     params: z.object({ conversationId: ConversationId }),
     result: Empty,
@@ -674,6 +678,7 @@ export const CONVERSATION_METHOD_NAMES = [
   'conversation.setModel',
   'conversation.setEffort',
   'conversation.setPermissionMode',
+  'conversation.setRemoteControl',
   'conversation.markSeen',
   'conversation.rewindPreview',
   'conversation.rewind',

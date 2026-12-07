@@ -15,6 +15,7 @@ const status = (activity: ConversationStatus['activity'], background: Background
   suggestion: null,
   tokens: null,
   background,
+  remoteControl: null,
 });
 
 describe('isAwaitingBackground', () => {

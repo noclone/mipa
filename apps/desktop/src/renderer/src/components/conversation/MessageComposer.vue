@@ -13,6 +13,7 @@ import { useConversationHosts } from '../../conversation/hosts';
 import { agentLabel, effortChoices } from '../../conversation/model-effort';
 import { type CursorText, createPromptEditor, type PromptEditor } from '../../conversation/prompt-editor';
 import { offeredSuggestion, takesSuggestion } from '../../conversation/prompt-suggestion';
+import { remoteControlView } from '../../conversation/remote-control';
 import { paneOfConversation } from '../../conversation/sessions';
 import {
   consumedAfterCursor,
@@ -42,6 +43,29 @@ const props = defineProps<{
 const emit = defineEmits<{ send: [draft: Draft, attachments: readonly DraftAttachment[]]; interrupt: [] }>();
 const clipboardCopied = ref(false);
 let clipboardTimer: ReturnType<typeof setTimeout> | null = null;
+
+const remoteControl = computed(() => remoteControlView(props.conversation, props.status));
+const remoteControlBusy = ref(false);
+
+const toggleRemoteControl = async (): Promise<void> => {
+  const conversation = props.conversation;
+  if (conversation === null || remoteControlBusy.value) {
+    return;
+  }
+  const enabled = !remoteControl.value.enabled;
+  remoteControlBusy.value = true;
+  try {
+    await core.request('conversation.setRemoteControl', { conversationId: conversation.id, enabled });
+  } catch (error) {
+    toasts.show({
+      kind: 'error',
+      title: enabled ? 'Couldn’t open this conversation in the Claude app.' : 'Couldn’t stop remote control.',
+      description: error instanceof Error ? error.message : null,
+    });
+  } finally {
+    remoteControlBusy.value = false;
+  }
+};
 
 const copyLastAgain = async (): Promise<void> => {
   const latest = props.status.clipboard;
@@ -656,6 +680,19 @@ defineExpose({
       >
         <AppIcon :name="clipboardCopied ? 'check' : 'clipboard'" :size="16" />
       </button>
+      <button
+        v-if="conversation !== null"
+        type="button"
+        class="icon-action remote-control"
+        :class="remoteControl.tone"
+        :title="remoteControl.label"
+        :aria-label="remoteControl.label"
+        :aria-pressed="remoteControl.enabled"
+        :disabled="remoteControlBusy"
+        @click="toggleRemoteControl"
+      >
+        <AppIcon name="smartphone" :size="16" />
+      </button>
       <span class="spacer" />
       <button
         ref="modelButton"
@@ -920,6 +957,18 @@ defineExpose({
 .icon-action:hover {
   background: var(--bg-chip);
   color: var(--fg);
+}
+
+.remote-control.online {
+  color: var(--success);
+}
+
+.remote-control.pending {
+  color: var(--waiting);
+}
+
+.remote-control.problem {
+  color: var(--danger);
 }
 
 .model {

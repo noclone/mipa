@@ -35,6 +35,7 @@ const conversation = (
   effort: null,
   lastActiveAt,
   coordinatorId: null,
+  remoteControlSessionId: null,
 });
 
 const tab = (tabId: string, conversations: string[]): Tab => {
@@ -105,6 +106,7 @@ describe('ongoingConversations', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       c: {
         activity: 'running',
@@ -117,6 +119,7 @@ describe('ongoingConversations', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       d: {
         activity: 'idle',
@@ -129,6 +132,7 @@ describe('ongoingConversations', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       e: {
         activity: 'starting',
@@ -141,6 +145,7 @@ describe('ongoingConversations', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       g: {
         activity: 'waiting',
@@ -153,6 +158,7 @@ describe('ongoingConversations', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     expect(ongoingConversations(state, project, current, id('b'))).toEqual([
@@ -177,6 +183,7 @@ describe('ongoingConversations', () => {
         suggestion: null,
         tokens: null,
         background: [{ id: 'b1', kind: 'agent', label: 'Mockups', toolUseId: null }],
+        remoteControl: null,
       },
     });
     expect(ongoingConversations(state, project, current, null).map((entry) => [entry.id, entry.state])).toEqual([
@@ -202,6 +209,7 @@ describe('ongoingTree', () => {
   ): Conversation => ({
     ...conversation(conversationId, projectId, 0, name),
     coordinatorId: coordinatorId as ConversationId,
+    remoteControlSessionId: null,
   });
   const worktree = (projectId: string, name: string, tabs: Tab[]): Project => ({
     ...project,
@@ -293,6 +301,7 @@ describe('waitingCount', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       g: {
         activity: 'waiting',
@@ -305,6 +314,7 @@ describe('waitingCount', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       z: {
         activity: 'waiting',
@@ -317,6 +327,7 @@ describe('waitingCount', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
       b: {
         activity: 'idle',
@@ -329,6 +340,7 @@ describe('waitingCount', () => {
         suggestion: null,
         tokens: null,
         background: [],
+        remoteControl: null,
       },
     });
     expect(waitingCount(state, current)).toBe(2);

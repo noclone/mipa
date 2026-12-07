@@ -8,7 +8,7 @@ import { Index } from './primitives';
 import { TerminalStatus } from './terminal-status';
 import { WorktreeCreation } from './worktrees';
 
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 39;
 
 export const RequestId = Index;
 

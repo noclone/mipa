@@ -15,6 +15,7 @@ const status = (suggestion: string | null, activity: ConversationStatus['activit
   suggestion,
   tokens: null,
   background: [],
+  remoteControl: null,
 });
 
 const file: DraftAttachment = { kind: 'file', id: 'a1', name: 'notes.md', path: '/work/notes.md' };

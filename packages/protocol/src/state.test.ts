@@ -338,6 +338,7 @@ describe('conversations', () => {
     effort: null,
     lastActiveAt: 0,
     coordinatorId: null,
+    remoteControlSessionId: null,
   });
   const showIn = (projectId: string, tabId: string, conversationIds: string[]): WorkspaceEvent => {
     const panes = conversationIds.map((conversationId, index) => ({

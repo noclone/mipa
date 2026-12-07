@@ -60,6 +60,23 @@ export interface ProviderHistory {
 export interface Prompt {
   readonly text: string;
   readonly attachments: readonly PromptAttachment[];
+  readonly remoteAttachments?: readonly unknown[];
+}
+
+export interface MirroredPermission {
+  readonly requestId: string;
+  readonly toolUseId: string;
+  readonly toolName: string;
+  readonly input: Record<string, unknown>;
+  readonly suggestions: readonly unknown[] | null;
+  readonly title: string | null;
+  readonly displayName: string | null;
+  readonly description: string | null;
+}
+
+export interface SessionMirror {
+  message(message: unknown): void;
+  permission(request: MirroredPermission): void;
 }
 
 export interface ProviderListener {
@@ -92,6 +109,7 @@ export interface ProviderSessionOptions {
   readonly instructions: string | null;
   readonly allowedTools: readonly string[];
   readonly deniedTools: readonly string[];
+  readonly mirror: SessionMirror | null;
 }
 
 export interface RateLimitWindow {
