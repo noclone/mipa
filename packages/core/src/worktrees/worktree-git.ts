@@ -450,6 +450,15 @@ export const commitsBeyond = async (worktreePath: string, base: string): Promise
   return counted.code === 0 ? Number(counted.stdout.trim()) : null;
 };
 
+export const commitsSinceCreation = async (worktreePath: string, branch: string): Promise<number | null> => {
+  const reflog = await runGit(worktreePath, ['reflog', 'show', '--format=%H', `refs/heads/${branch}`, '--']);
+  const start = reflog.code === 0 ? reflog.stdout.trim().split('\n').at(-1) : undefined;
+  if (start === undefined || start === '') {
+    return null;
+  }
+  return commitsBeyond(worktreePath, start);
+};
+
 export const unpushedCommits = async (worktreePath: string): Promise<number | null> => {
   if ((await remotes(worktreePath)).length === 0) {
     return null;

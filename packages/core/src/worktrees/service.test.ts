@@ -299,4 +299,23 @@ describe('cleanup', () => {
     expect(workspace.state.projects.map((candidate) => candidate.id)).toEqual([parentId, edited.projectId]);
     expect(unchanged.projectId).not.toBe(edited.projectId);
   });
+
+  it('deletes a merged worktree once its commits are pushed to its base, and keeps an unmerged one', async () => {
+    const merged = await create();
+    const mergedPath = project(merged.projectId).rootPath;
+    await commit(mergedPath, 'b.txt', 'b\n', 'Second');
+    const unmerged = await create();
+    await commit(project(unmerged.projectId).rootPath, 'c.txt', 'c\n', 'Third');
+    await git(repo, 'merge', '-q', '--ff-only', await git(mergedPath, 'symbolic-ref', '--short', 'HEAD'));
+    await git(repo, 'push', '-q', 'origin', 'main');
+    await updateSettings((settings) => ({
+      ...settings,
+      workspaces: {
+        ...settings.workspaces,
+        cleanup: { deleteMerged: true, deleteUnchanged: false, inactiveDays: null },
+      },
+    }));
+    expect(await service.runCleanup()).toEqual({ deleted: ['Abalone'], failed: [], keptBranches: [] });
+    expect(workspace.state.projects.map((candidate) => candidate.id)).toEqual([parentId, unmerged.projectId]);
+  });
 });

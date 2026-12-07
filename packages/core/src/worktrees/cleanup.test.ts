@@ -7,6 +7,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const candidate = (overrides: Partial<CleanupCandidate> = {}): CleanupCandidate => ({
   edited: false,
   commitsBeyondBase: 0,
+  ownCommits: 0,
   merged: false,
   unpushed: 0,
   lastActivity: NOW,
@@ -27,8 +28,26 @@ describe('cleanupVerdict', () => {
   });
 
   it('deletes a merged worktree that has commits of its own', () => {
-    expect(cleanupVerdict(candidate({ commitsBeyondBase: 2, merged: true }), rules, NOW)).toBe('merged');
-    expect(cleanupVerdict(candidate({ commitsBeyondBase: 2, merged: false }), rules, NOW)).toBeNull();
+    expect(cleanupVerdict(candidate({ commitsBeyondBase: 2, ownCommits: 2, merged: true }), rules, NOW)).toBe('merged');
+    expect(cleanupVerdict(candidate({ commitsBeyondBase: 2, ownCommits: 2, merged: false }), rules, NOW)).toBeNull();
+  });
+
+  it('counts the commits made since the branch was created, even once the base has caught up with them', () => {
+    const pushed = candidate({ commitsBeyondBase: 0, ownCommits: 2, merged: true });
+    expect(cleanupVerdict(pushed, { ...none, deleteMerged: true }, NOW)).toBe('merged');
+    expect(cleanupVerdict(pushed, { ...none, deleteUnchanged: true }, NOW)).toBeNull();
+  });
+
+  it('falls back on the commits beyond the base when the creation of the branch is unknown', () => {
+    const unknown = candidate({ commitsBeyondBase: 2, ownCommits: null, merged: true });
+    expect(cleanupVerdict(unknown, { ...none, deleteMerged: true }, NOW)).toBe('merged');
+    expect(cleanupVerdict(candidate({ ownCommits: null }), { ...none, deleteMerged: true }, NOW)).toBeNull();
+  });
+
+  it('does not count a branch created with commits of its own as unchanged', () => {
+    expect(
+      cleanupVerdict(candidate({ commitsBeyondBase: 3, ownCommits: 0 }), { ...none, deleteUnchanged: true }, NOW),
+    ).toBeNull();
   });
 
   it('deletes an inactive worktree only when everything is pushed', () => {

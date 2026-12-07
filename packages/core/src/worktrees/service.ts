@@ -41,6 +41,7 @@ import {
   addNewBranchWorktree,
   chooseBase,
   commitsBeyond,
+  commitsSinceCreation,
   currentBranchOf,
   deleteBranch,
   deleteFailureOf,
@@ -394,6 +395,7 @@ export class WorktreeService {
     return {
       edited: status.code !== 0 || status.stdout.trim() !== '',
       commitsBeyondBase: base === null ? null : await commitsBeyond(worktreePath, base),
+      ownCommits: branch === null ? null : await commitsSinceCreation(worktreePath, branch),
       merged: branch === null ? false : await isBranchMerged(parent.rootPath, branch),
       unpushed: await unpushedCommits(worktreePath),
       lastActivity,

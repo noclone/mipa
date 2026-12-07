@@ -5,6 +5,7 @@ const DAY = 24 * 60 * 60 * 1000;
 export interface CleanupCandidate {
   readonly edited: boolean;
   readonly commitsBeyondBase: number | null;
+  readonly ownCommits: number | null;
   readonly merged: boolean;
   readonly unpushed: number | null;
   readonly lastActivity: number;
@@ -20,10 +21,11 @@ export const cleanupVerdict = (
   if (candidate.edited) {
     return null;
   }
-  if (rules.deleteUnchanged && candidate.commitsBeyondBase === 0) {
+  const ownCommits = candidate.ownCommits ?? candidate.commitsBeyondBase ?? 0;
+  if (rules.deleteUnchanged && candidate.commitsBeyondBase === 0 && ownCommits === 0) {
     return 'unchanged';
   }
-  if (rules.deleteMerged && candidate.merged && (candidate.commitsBeyondBase ?? 0) > 0) {
+  if (rules.deleteMerged && candidate.merged && ownCommits > 0) {
     return 'merged';
   }
   if (
