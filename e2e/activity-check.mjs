@@ -1272,6 +1272,46 @@ try {
     await shot('w12-edit-details');
     await chord({ key: 'Escape', code: 'Escape' });
 
+    const worktreeNames = () =>
+      evaluate(`[...document.querySelectorAll('.worktree .worktree-name')].map((n) => n.innerText).join()`);
+    const chevronShown = () =>
+      evaluate(`getComputedStyle(document.querySelector('.project-row .collapse-project')).opacity === '1'`);
+    const projectExpanded = () =>
+      evaluate(`document.querySelector('.project-row .collapse-project')?.getAttribute('aria-expanded')`);
+    const awayFromSidebar = { x: projectRow.cx + 600, y: projectRow.cy + 200 };
+    await mouse('mouseMoved', awayFromSidebar.x, awayFromSidebar.y);
+    await sleep(300);
+    check('project chevron hidden without hover', !(await chevronShown()));
+    await mouse('mouseMoved', projectRow.cx, projectRow.cy);
+    await sleep(300);
+    check('project chevron shown on hover', await chevronShown());
+    await shot('w12b-project-chevron');
+    const collapseButton = await rectOf('.project-row .collapse-project');
+    await click(collapseButton.cx, collapseButton.cy);
+    await sleep(300);
+    await mouse('mouseMoved', awayFromSidebar.x, awayFromSidebar.y);
+    await sleep(300);
+    check(
+      'collapsing a project hides its worktrees and keeps its chevron',
+      (await projectExpanded()) === 'false' && (await worktreeNames()) === '' && (await chevronShown()),
+      await worktreeNames(),
+    );
+    await shot('w12c-project-collapsed');
+    await evaluate('setTimeout(() => location.reload(), 0)');
+    await sleep(1000);
+    await waitFor('sidebar back after a reload', `document.querySelector('.project-row') !== null`, 10000);
+    await sleep(500);
+    check('a collapsed project stays collapsed after a reload', (await projectExpanded()) === 'false');
+    const expandButton = await rectOf('.project-row .collapse-project');
+    await click(expandButton.cx, expandButton.cy);
+    await sleep(300);
+    check(
+      'expanding a project shows its worktrees again',
+      (await projectExpanded()) === 'true' && (await worktreeNames()).includes('fix login'),
+      await worktreeNames(),
+    );
+    await shot('w12d-project-expanded');
+
     await clickText('.shortcuts .row', 'Settings');
     await waitFor('settings shown', `document.querySelector('.group-title') !== null`, 5000);
     await evaluate(`document.querySelector('.group-title')?.scrollIntoView()`);

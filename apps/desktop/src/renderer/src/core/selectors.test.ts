@@ -10,7 +10,14 @@ import {
   type WorkspaceState,
 } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
-import { flattenSections, groupPath, groupsInOrder, projectSections, sectionKeysOfProject } from './selectors';
+import {
+  collapseKeysOfProject,
+  flattenSections,
+  groupPath,
+  groupsInOrder,
+  projectSections,
+  sectionKeysOfProject,
+} from './selectors';
 
 const project = (id: string): Project => ({
   id: ProjectId.parse(id),
@@ -107,5 +114,21 @@ describe('sectionKeysOfProject', () => {
     };
     const withWorktree = { ...nested, projects: [...nested.projects, worktree] };
     expect(sectionKeysOfProject(withWorktree, ProjectId.parse('w'))).toEqual(['pro', 'acme']);
+  });
+});
+
+describe('collapseKeysOfProject', () => {
+  it('gives the sections that hold a project, then the project itself', () => {
+    expect(collapseKeysOfProject(nested, ProjectId.parse('b'))).toEqual(['pro', 'acme', 'project:b']);
+    expect(collapseKeysOfProject(nested, ProjectId.parse('d'))).toEqual(['ungrouped', 'project:d']);
+  });
+
+  it('gives the parent project of a worktree', () => {
+    const worktree: Project = {
+      ...project('w'),
+      worktree: { parentId: ProjectId.parse('b'), note: '', preserveBranch: false, createdAt: 1 },
+    };
+    const withWorktree = { ...nested, projects: [...nested.projects, worktree] };
+    expect(collapseKeysOfProject(withWorktree, ProjectId.parse('w'))).toEqual(['pro', 'acme', 'project:b']);
   });
 });

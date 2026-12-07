@@ -2,7 +2,7 @@ import type { ConversationId, ConversationStatus, WorkspaceState } from '@mipa/p
 import { watch } from 'vue';
 import { attentionChanges } from '../conversation/attention';
 import type { CoreConnection } from '../core/connection';
-import { conversationById, sectionKeysOfProject } from '../core/selectors';
+import { collapseKeysOfProject, conversationById } from '../core/selectors';
 import type { CollapsedSections } from './collapsed-sections';
 
 export const sectionsOfNewlyWaiting = (
@@ -13,7 +13,7 @@ export const sectionsOfNewlyWaiting = (
   new Set(
     attentionChanges(previous, next).flatMap(({ conversationId, reason }) => {
       const conversation = reason === 'waiting' ? conversationById(state, conversationId) : null;
-      return conversation === null ? [] : sectionKeysOfProject(state, conversation.projectId);
+      return conversation === null ? [] : collapseKeysOfProject(state, conversation.projectId);
     }),
   );
 

@@ -57,6 +57,13 @@ export const sectionKeysOfProject = (state: WorkspaceState, projectId: ProjectId
   return group.parentId === null ? [group.id] : [group.parentId, group.id];
 };
 
+export const projectCollapseKey = (projectId: ProjectId): string => `project:${projectId}`;
+
+export const collapseKeysOfProject = (state: WorkspaceState, projectId: ProjectId): string[] => {
+  const project = state.projects.find((candidate) => candidate.id === projectId);
+  return [...sectionKeysOfProject(state, projectId), projectCollapseKey(project?.worktree?.parentId ?? projectId)];
+};
+
 export const flattenSections = (sections: readonly ProjectSection[]): ProjectSection[] =>
   sections.flatMap((section) => [section, ...section.subsections]);
 

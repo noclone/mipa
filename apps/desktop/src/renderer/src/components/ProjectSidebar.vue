@@ -4,7 +4,12 @@ import { computed, shallowRef, useTemplateRef } from 'vue';
 import { projectBadge } from '../conversation/attention';
 import { ongoingTree, waitingCount } from '../conversation/ongoing';
 import { useCore } from '../core/connection';
-import { type ProjectSection, projectSections, UNGROUPED_SECTION_KEY } from '../core/selectors';
+import {
+  type ProjectSection,
+  projectCollapseKey,
+  projectSections,
+  UNGROUPED_SECTION_KEY,
+} from '../core/selectors';
 import { useGitStore } from '../git/git-store';
 import { sidebarOperation } from '../git/operation-row';
 import { chordLabel } from '../keyboard/chords';
@@ -345,7 +350,7 @@ const activate = (projectId: ProjectId): void => {
               :class="{ dragged: project.id === draggedProject }"
               v-bind="{ [PROJECT_ATTRIBUTE]: project.id }"
             >
-              <div class="project-row">
+              <div class="project-row" :class="{ collapsed: collapsed.isCollapsed(projectCollapseKey(project.id)) }">
               <button
                 type="button"
                 class="project"
@@ -380,16 +385,31 @@ const activate = (projectId: ProjectId): void => {
               >
                 <AppIcon name="plus" :size="14" />
               </button>
+              <button
+                type="button"
+                class="collapse-project"
+                :title="`${collapsed.isCollapsed(projectCollapseKey(project.id)) ? 'Expand' : 'Collapse'} ${project.name}`"
+                :aria-label="`${collapsed.isCollapsed(projectCollapseKey(project.id)) ? 'Expand' : 'Collapse'} ${project.name}`"
+                :aria-expanded="!collapsed.isCollapsed(projectCollapseKey(project.id))"
+                @click="collapsed.toggle(projectCollapseKey(project.id))"
+              >
+                <AppIcon
+                  :name="collapsed.isCollapsed(projectCollapseKey(project.id)) ? 'chevronRight' : 'chevronDown'"
+                  :size="14"
+                />
+              </button>
               </div>
-              <OngoingList :conversations="ongoing.rows.get(project.id) ?? []" />
-              <WorktreeRows
-                :workspace="workspace"
-                :worktrees="(worktreesByParent.get(project.id) ?? []).filter((worktree) => !ongoing.folded.has(worktree.id))"
-                :creations="creationsOf(project.id)"
-                :attention="attention"
-                :ongoing="ongoing.rows"
-                :started-by="ongoing.startedBy"
-              />
+              <template v-if="!collapsed.isCollapsed(projectCollapseKey(project.id))">
+                <OngoingList :conversations="ongoing.rows.get(project.id) ?? []" />
+                <WorktreeRows
+                  :workspace="workspace"
+                  :worktrees="(worktreesByParent.get(project.id) ?? []).filter((worktree) => !ongoing.folded.has(worktree.id))"
+                  :creations="creationsOf(project.id)"
+                  :attention="attention"
+                  :ongoing="ongoing.rows"
+                  :started-by="ongoing.startedBy"
+                />
+              </template>
             </div>
           </div>
         </div>
@@ -653,7 +673,12 @@ const activate = (projectId: ProjectId): void => {
   position: relative;
 }
 
-.add-worktree {
+.project-row.collapsed .project {
+  padding-right: 34px;
+}
+
+.add-worktree,
+.collapse-project {
   position: absolute;
   top: 50%;
   right: 6px;
@@ -673,18 +698,27 @@ const activate = (projectId: ProjectId): void => {
   transition: opacity 0.1s;
 }
 
-.add-worktree:hover {
+.add-worktree {
+  right: 28px;
+}
+
+.add-worktree:hover,
+.collapse-project:hover {
   background: rgb(255 255 255 / 7%);
   color: var(--fg);
 }
 
-.add-worktree:focus-visible {
+.add-worktree:focus-visible,
+.collapse-project:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
 
 .add-worktree:focus-visible,
-.project-row:hover .add-worktree {
+.collapse-project:focus-visible,
+.project-row:hover .add-worktree,
+.project-row:hover .collapse-project,
+.project-row.collapsed .collapse-project {
   opacity: 1;
 }
 </style>

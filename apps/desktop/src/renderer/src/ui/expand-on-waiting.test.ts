@@ -65,10 +65,16 @@ const statuses = (entries: Record<string, [ConversationActivity, boolean]>) =>
   );
 
 describe('sectionsOfNewlyWaiting', () => {
-  it('gives the sections of the conversations that start waiting', () => {
+  it('gives the sections and projects of the conversations that start waiting', () => {
     const before = statuses({ ca: ['running', false], cb: ['running', false] });
     const after = statuses({ ca: ['waiting', true], cb: ['waiting', true] });
-    expect([...sectionsOfNewlyWaiting(state, before, after)]).toEqual(['pro', 'acme', 'ungrouped']);
+    expect([...sectionsOfNewlyWaiting(state, before, after)]).toEqual([
+      'pro',
+      'acme',
+      'project:a',
+      'ungrouped',
+      'project:b',
+    ]);
   });
 
   it('ignores agents already waiting, finished ones and unknown conversations', () => {
