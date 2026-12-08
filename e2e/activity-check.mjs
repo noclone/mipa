@@ -1329,6 +1329,31 @@ try {
       20000,
     );
     await shot('w12e-expanded-by-creation');
+    const collapseBeforeSelect = await rectOf('.project-row .collapse-project');
+    await click(collapseBeforeSelect.cx, collapseBeforeSelect.cy);
+    await sleep(300);
+    check('the project is collapsed before selecting it', (await projectExpanded()) === 'false');
+    const collapsedRow = await rectOf('.project-row .project');
+    await click(collapsedRow.cx, collapsedRow.cy);
+    await sleep(300);
+    check(
+      'selecting a collapsed project expands it',
+      (await projectExpanded()) === 'true' && (await worktreeNames()).includes('fix login'),
+      await worktreeNames(),
+    );
+    await shot('w12f-expanded-by-selection');
+    await clickText('.worktree .worktree-name', 'fix login');
+    await sleep(300);
+    const collapseBeforeActivate = await rectOf('.project-row .collapse-project');
+    await click(collapseBeforeActivate.cx, collapseBeforeActivate.cy);
+    await sleep(300);
+    check('the project is collapsed while a worktree is active', (await projectExpanded()) === 'false');
+    await core.call('project.activate', { projectId });
+    await waitFor(
+      'activating a collapsed project from elsewhere expands it',
+      `document.querySelector('.project-row .collapse-project')?.getAttribute('aria-expanded') === 'true'`,
+      5000,
+    );
 
     await clickText('.shortcuts .row', 'Settings');
     await waitFor('settings shown', `document.querySelector('.group-title') !== null`, 5000);

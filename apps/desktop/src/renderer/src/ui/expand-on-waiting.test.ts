@@ -12,7 +12,7 @@ import {
   WorktreeCreationId,
 } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
-import { projectsOfNewCreations, sectionsOfNewlyWaiting } from './expand-on-waiting';
+import { projectsOfNewCreations, sectionsOfNewlyActive, sectionsOfNewlyWaiting } from './expand-on-waiting';
 
 const conversation = (conversationId: string, projectId: string): Conversation => ({
   id: ConversationId.parse(conversationId),
@@ -101,5 +101,22 @@ describe('projectsOfNewCreations', () => {
     expect([...projectsOfNewCreations(before, after)]).toEqual(['project:b']);
     expect(projectsOfNewCreations(after, after).size).toBe(0);
     expect(projectsOfNewCreations(after, []).size).toBe(0);
+  });
+});
+
+describe('sectionsOfNewlyActive', () => {
+  const active = (projectId: string | null): WorkspaceState => ({
+    ...state,
+    activeProjectId: projectId === null ? null : ProjectId.parse(projectId),
+  });
+
+  it('gives the sections and the project that become active', () => {
+    expect(sectionsOfNewlyActive(active('a'), ProjectId.parse('b'))).toEqual(['pro', 'acme', 'project:a']);
+    expect(sectionsOfNewlyActive(active('b'), null)).toEqual(['ungrouped', 'project:b']);
+  });
+
+  it('gives nothing when the active project stays or none is active', () => {
+    expect(sectionsOfNewlyActive(active('a'), ProjectId.parse('a'))).toEqual([]);
+    expect(sectionsOfNewlyActive(active(null), ProjectId.parse('a'))).toEqual([]);
   });
 });

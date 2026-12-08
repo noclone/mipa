@@ -252,6 +252,7 @@ const startGroupDrag = (event: PointerEvent, group: Group): void => {
 };
 
 const activate = (projectId: ProjectId): void => {
+  collapsed.expand([projectCollapseKey(projectId)]);
   if (projectId !== props.workspace.activeProjectId) {
     void core.request('project.activate', { projectId }).catch(() => undefined);
   }
