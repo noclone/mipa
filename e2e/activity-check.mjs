@@ -1911,6 +1911,22 @@ try {
       const mode = (await freshState()).conversations.find((c) => c.id === conversationId)?.permissionMode;
       check('the conversation now bypasses permissions', mode === 'bypassPermissions', String(mode));
     }
+  } else if (phase === 'sleep') {
+    check('the computer is kept awake by default', (await freshState()).settings.preventSleep === true);
+    await clickText('.shortcuts .row', 'Settings');
+    const toggle = `document.querySelector('[aria-labelledby=prevent-sleep]')`;
+    await waitFor('the keep-awake setting is shown', `${toggle} !== null`, 5000);
+    await evaluate(`${toggle}.scrollIntoView({ block: 'center' })`);
+    check('its switch is on', (await evaluate(`${toggle}.getAttribute('aria-checked')`)) === 'true');
+    await shot('sl1-keep-awake-on');
+    await evaluate(`${toggle}.click()`);
+    await waitFor('its switch turns off', `${toggle}.getAttribute('aria-checked') === 'false'`, 5000);
+    check('the setting is saved off', (await freshState()).settings.preventSleep === false);
+    await shot('sl2-keep-awake-off');
+    await evaluate(`${toggle}.click()`);
+    await waitFor('its switch turns back on', `${toggle}.getAttribute('aria-checked') === 'true'`, 5000);
+    check('the setting is saved on again', (await freshState()).settings.preventSleep === true);
+    await chord({ key: 'Escape', code: 'Escape' });
   } else if (phase === 'lasttab') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });

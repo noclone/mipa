@@ -421,12 +421,14 @@ describe('settings', () => {
       settings: {
         defaultPermissionMode: 'acceptEdits',
         resumeAfterRestart: true,
+        preventSleep: true,
         workspaces: DEFAULT_WORKSPACE_SETTINGS,
       },
     });
     expect(next.settings).toEqual({
       defaultPermissionMode: 'acceptEdits',
       resumeAfterRestart: true,
+      preventSleep: true,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     });
     expect(state.settings.defaultPermissionMode).toBe('default');

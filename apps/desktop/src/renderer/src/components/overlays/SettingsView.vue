@@ -164,6 +164,25 @@ const runCleanup = async (): Promise<void> => {
           <span class="knob" />
         </button>
       </div>
+      <div class="toggle-row">
+        <div class="toggle-text">
+          <div id="prevent-sleep" class="section-title">Keep the computer awake while agents work</div>
+          <p class="help">
+            While an agent is working or has background tasks running, the computer does not go to sleep. The screen
+            can still turn off.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="switch"
+          role="switch"
+          aria-labelledby="prevent-sleep"
+          :aria-checked="settings.preventSleep"
+          @click="save({ preventSleep: !settings.preventSleep })"
+        >
+          <span class="knob" />
+        </button>
+      </div>
       <h3 class="group-title">Workspaces</h3>
       <div class="field-row">
         <div id="workspace-directory" class="section-title">Workspace directory</div>

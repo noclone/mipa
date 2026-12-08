@@ -70,12 +70,14 @@ describe('conversation commands', () => {
       settings: {
         defaultPermissionMode: 'acceptEdits',
         resumeAfterRestart: true,
+        preventSleep: true,
         workspaces: DEFAULT_WORKSPACE_SETTINGS,
       },
     });
     expect(workspace.state.settings).toEqual({
       defaultPermissionMode: 'acceptEdits',
       resumeAfterRestart: true,
+      preventSleep: true,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     });
     await workspace.execute('pane.openConversation', { paneId: pane(), conversationId: null });

@@ -135,7 +135,7 @@ describe('loadWorkspace', () => {
   it('writes the agreed format', () => {
     expect(JSON.parse(serializeWorkspace(sample()))).toEqual({
       format: 'mipa-workspace',
-      version: 17,
+      version: 18,
       workspace: {
         projects: [
           {
@@ -203,6 +203,7 @@ describe('loadWorkspace', () => {
         settings: {
           defaultPermissionMode: 'default',
           resumeAfterRestart: true,
+          preventSleep: true,
           workspaces: DEFAULT_WORKSPACE_SETTINGS,
         },
       },
@@ -333,6 +334,7 @@ describe('loadWorkspace', () => {
     expect(loaded.state.settings).toEqual({
       defaultPermissionMode: 'default',
       resumeAfterRestart: true,
+      preventSleep: true,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     });
     expect(loaded.state.conversations[0]?.effort).toBeNull();
@@ -383,6 +385,15 @@ describe('loadWorkspace', () => {
     const loaded = await loadWorkspace(filePath);
     expect(loaded.status).toBe('loaded');
     expect(loaded.state.settings.resumeAfterRestart).toBe(true);
+  });
+
+  it('reads a version 17 file, whose settings prevent sleep while agents work', async () => {
+    const saved = JSON.parse(serializeWorkspace(sample()));
+    delete saved.workspace.settings.preventSleep;
+    await writeRaw({ ...saved, version: 17 });
+    const loaded = await loadWorkspace(filePath);
+    expect(loaded.status).toBe('loaded');
+    expect(loaded.state.settings.preventSleep).toBe(true);
   });
 
   it('reads a version 8 file, whose projects are no worktrees and settings have default workspaces', async () => {
@@ -611,6 +622,7 @@ describe('loadWorkspace', () => {
     const settings = {
       defaultPermissionMode: 'acceptEdits' as const,
       resumeAfterRestart: false,
+      preventSleep: false,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     };
     store.schedule({ ...sample(), settings });
@@ -619,7 +631,7 @@ describe('loadWorkspace', () => {
   });
 
   it('refuses a file from a newer mipa and leaves it untouched', async () => {
-    const newer = JSON.stringify({ format: 'mipa-workspace', version: 18, workspace: {} });
+    const newer = JSON.stringify({ format: 'mipa-workspace', version: 19, workspace: {} });
     await writeRaw(newer);
     await expect(loadWorkspace(filePath)).rejects.toBeInstanceOf(NewerWorkspaceFormatError);
     expect(await readFile(filePath, 'utf8')).toBe(newer);

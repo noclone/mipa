@@ -17,6 +17,8 @@ import { corePidPath, coreSocketPath, type DaemonPaths } from './paths';
 import { type LoadedWorkspace, loadWorkspace, WorkspaceStore } from './persistence';
 import { type BridgeClient, createRemoteControl, type RemoteConversations } from './remote-control';
 import { type CoreServer, listen } from './server';
+import { SleepGuard, type SleepInhibitor } from './sleep/sleep-guard';
+import { systemdInhibitor } from './sleep/systemd-inhibitor';
 import { TerminalHistoryStore } from './terminal-history';
 import { TerminalManager } from './terminals';
 import { AgentFollowUp } from './todos/agent-follow-up';
@@ -79,6 +81,10 @@ export const startDaemon = async (
   log: (message: string) => void = (message) => console.error(message),
   provider: AgentProvider = claudeProvider(),
   bridgeClient?: BridgeClient,
+  sleepInhibitor: SleepInhibitor = systemdInhibitor({
+    executable: () => findExecutable('systemd-inhibit', process.env.PATH),
+    log,
+  }),
 ): Promise<RunningDaemon> => {
   const socketPath = coreSocketPath(paths.runtimeDir);
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
@@ -219,6 +225,13 @@ export const startDaemon = async (
       log,
     });
     followUp.start();
+    const sleepGuard = new SleepGuard({
+      workspace,
+      statuses: () => conversations.statuses(),
+      subscribeStatus: (listener) => conversations.subscribeStatus(listener),
+      inhibitor: sleepInhibitor,
+    });
+    sleepGuard.start();
     await rm(socketPath, { force: true });
     let server: CoreServer;
     try {
@@ -228,6 +241,7 @@ export const startDaemon = async (
         { onInternalError: (error) => log(`internal error: ${error}`) },
       );
     } catch (error) {
+      sleepGuard.dispose();
       followUp.dispose();
       todoImages.dispose();
       worktrees.dispose();
@@ -246,6 +260,7 @@ export const startDaemon = async (
       loaded,
       stop: () => {
         stopping ??= (async () => {
+          sleepGuard.dispose();
           followUp.dispose();
           await interruptions.close();
           clipboard.close();
