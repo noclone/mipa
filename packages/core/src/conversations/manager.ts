@@ -13,7 +13,9 @@ import {
   type ExternalSession,
   type ForkPlacement,
   layoutConversationIds,
+  MAX_ATTACHMENTS_DATA_LENGTH,
   type McpServer,
+  type MessageQueue,
   type PaneId,
   type PermissionAnswer,
   type PermissionMode,
@@ -21,6 +23,7 @@ import {
   permissionModeOfProject,
   type Question,
   type QuestionAnswer,
+  type QueuePause,
   type RemoteControlStatus,
   type RestartReport,
   type RewindFilesPreview,
@@ -53,6 +56,7 @@ import type {
   ItemImage,
   PermissionRequest,
   Prompt,
+  PromptDelivery,
   ProviderListener,
   ProviderSession,
   ProviderSessionOptions,
@@ -60,6 +64,7 @@ import type {
   QuestionRequest,
   TurnOutcome,
 } from './provider';
+import { QueuedMessageStore, type StoredMessage } from './queued-messages';
 import type { RemoteControlHub } from './remote-control-hub';
 import { needsPerson, RESUME_FAILED, restartAgent, withAgent } from './restart-report';
 
@@ -70,6 +75,7 @@ export interface ConversationClient {
 export interface ConversationSnapshot {
   readonly items: ConversationItem[];
   readonly status: ConversationStatus;
+  readonly queue: MessageQueue;
 }
 
 export type ConversationStatusListener = (conversationId: ConversationId, status: ConversationStatus | null) => void;
@@ -82,7 +88,15 @@ export interface ConversationService {
   attach(conversationId: ConversationId, client: ConversationClient): Promise<ConversationSnapshot>;
   detach(conversationId: ConversationId, client: ConversationClient): void;
   detachAll(client: ConversationClient): void;
-  prompt(conversationId: ConversationId, prompt: Prompt): Promise<void>;
+  prompt(conversationId: ConversationId, prompt: Prompt, steer?: boolean): Promise<void>;
+  queueSend(conversationId: ConversationId, messageId: string): Promise<void>;
+  queueSendAll(conversationId: ConversationId): Promise<void>;
+  queueEditing(conversationId: ConversationId, messageId: string | null, client: ConversationClient): Promise<void>;
+  queueEdit(conversationId: ConversationId, messageId: string, text: string): Promise<void>;
+  queueDelete(conversationId: ConversationId, messageId: string): Promise<void>;
+  queueMove(conversationId: ConversationId, messageId: string, beforeId: string | null): Promise<void>;
+  queueResume(conversationId: ConversationId): Promise<void>;
+  queueClear(conversationId: ConversationId): Promise<void>;
   interrupt(conversationId: ConversationId): Promise<void>;
   continueInterrupted(conversationId: ConversationId): Promise<void>;
   restartReport(): RestartReport;
@@ -139,6 +153,7 @@ export interface ConversationManagerOptions {
   readonly maxConcurrentResumes?: number;
   beforePrompt?(conversationId: ConversationId, text: string): Promise<void> | null;
   readonly remoteControl?: RemoteControlHub;
+  readonly queue?: QueuedMessageStore;
 }
 
 const START_WAIT_MS = 60_000;
@@ -148,6 +163,39 @@ export const SUMMARY_LENGTH = 200;
 export const NO_RESPONSE_TO_FORK = 'There’s no response to fork yet.';
 export const FORK_WHILE_REPLYING = 'Can’t fork while Claude is replying. Run /fork again when it finishes.';
 export const SESSION_NOT_RUNNING = 'Connect when you send your next message';
+export const QUEUED_MESSAGE_GONE = 'This queued message was already sent or deleted.';
+export const QUEUED_COMMAND_WAITS = 'Queued slash commands wait for the agent to finish.';
+export const SEND_ALL_WORKING = 'Wait for the agent to finish before sending the queue.';
+export const SEND_ALL_EDITING = 'Finish editing the queued message before sending the queue.';
+export const SEND_ALL_COMMAND = 'Queued slash commands must be sent on their own.';
+export const SEND_ALL_LIMITS = 'The queued messages exceed the limits for one message.';
+export const SEND_ALL_SINGLE = 'There is only one queued message to send.';
+
+const IMAGE_REFERENCE = /\[Image #(\d+)\]/g;
+
+export const isSlashCommand = (text: string): boolean => /^\/\S/.test(text.trimStart());
+
+const imageCount = (message: StoredMessage): number =>
+  message.attachments.filter((attachment) => attachment.kind === 'image').length;
+
+export const combinedQueue = (messages: readonly StoredMessage[]): Prompt => {
+  let offset = 0;
+  const parts = messages.map((message, index) => {
+    const shift = offset;
+    offset += imageCount(message);
+    const text = message.text.replace(
+      IMAGE_REFERENCE,
+      (_match, number: string) => `[Image #${Number(number) + shift}]`,
+    );
+    return `${index === 0 ? '' : '\n\n---\n\n'}Queued #${index + 1}\n\n${text}`;
+  });
+  return { text: parts.join(''), attachments: messages.flatMap((message) => message.attachments) };
+};
+
+interface QueueEditor {
+  readonly messageId: string;
+  readonly client: ConversationClient;
+}
 
 const IDLE: ConversationStatus = {
   activity: 'idle',
@@ -300,6 +348,12 @@ class Runtime {
       this.images.set(update.itemId, update.images);
       return;
     }
+    if (update.type === 'queue') {
+      for (const client of this.clients) {
+        client.send(this.id, update);
+      }
+      return;
+    }
     if (update.type === 'reset') {
       this.items.splice(0, this.items.length, ...update.items);
       this.positions.clear();
@@ -348,10 +402,14 @@ export class ConversationManager implements ConversationService {
   readonly #remoteControl = new Map<ConversationId, RemoteControlStatus>();
   #knownConversations = new Set<ConversationId>();
   #unsubscribeClipboard: (() => void) | null = null;
+  readonly #queue: QueuedMessageStore;
+  readonly #pauses = new Map<ConversationId, QueuePause>();
+  readonly #editors = new Map<ConversationId, QueueEditor>();
 
   constructor(workspace: Workspace, options: ConversationManagerOptions) {
     this.#workspace = workspace;
     this.#options = options;
+    this.#queue = options.queue ?? new QueuedMessageStore(null, { onError: () => undefined });
   }
 
   start(): void {
@@ -359,6 +417,10 @@ export class ConversationManager implements ConversationService {
     this.#knownConversations = new Set(this.#workspace.state.conversations.map((conversation) => conversation.id));
     this.#unsubscribeClipboard ??=
       this.#options.clipboard?.subscribe((conversationId, entry) => this.#copied(conversationId, entry)) ?? null;
+    this.#queue.forget((conversationId) => this.#knownConversations.has(conversationId as ConversationId));
+    for (const conversationId of this.#queue.conversations()) {
+      this.#pauses.set(conversationId as ConversationId, 'restarted');
+    }
     this.#warmVisible(this.#workspace.state);
     this.#resumeInterrupted();
     for (const conversation of this.#workspace.state.conversations) {
@@ -385,12 +447,13 @@ export class ConversationManager implements ConversationService {
   async attach(conversationId: ConversationId, client: ConversationClient): Promise<ConversationSnapshot> {
     const runtime = await this.#loaded(conversationId);
     runtime.clients.add(client);
-    return { items: [...runtime.items], status: runtime.status };
+    return { items: [...runtime.items], status: runtime.status, queue: this.#queueOf(conversationId) };
   }
 
   detach(conversationId: ConversationId, client: ConversationClient): void {
     const runtime = this.#runtimes.get(conversationId);
     if (runtime?.clients.delete(client)) {
+      this.#dropEditor(runtime, client);
       this.#releaseIfUnused(runtime);
     }
   }
@@ -398,20 +461,26 @@ export class ConversationManager implements ConversationService {
   detachAll(client: ConversationClient): void {
     for (const runtime of [...this.#runtimes.values()]) {
       if (runtime.clients.delete(client)) {
+        this.#dropEditor(runtime, client);
         this.#releaseIfUnused(runtime);
       }
     }
   }
 
-  async prompt(conversationId: ConversationId, prompt: Prompt): Promise<void> {
-    await this.#prompt(conversationId, prompt, null);
+  async prompt(conversationId: ConversationId, prompt: Prompt, steer = false): Promise<void> {
+    await this.#prompt(conversationId, prompt, null, steer);
   }
 
   async promptFromRemote(conversationId: ConversationId, prompt: Prompt, messageId: string): Promise<void> {
-    await this.#prompt(conversationId, prompt, messageId);
+    await this.#prompt(conversationId, prompt, messageId, false);
   }
 
-  async #prompt(conversationId: ConversationId, prompt: Prompt, remoteMessageId: string | null): Promise<void> {
+  async #prompt(
+    conversationId: ConversationId,
+    prompt: Prompt,
+    remoteMessageId: string | null,
+    steer: boolean,
+  ): Promise<void> {
     const runtime = await this.#loaded(conversationId);
     const moving = this.#options.beforePrompt?.(conversationId, prompt.text) ?? null;
     if (moving !== null) {
@@ -424,7 +493,254 @@ export class ConversationManager implements ConversationService {
       this.#closeInterruption(runtime);
       this.#changeRestart(conversationId, () => null);
     }
-    await this.#send(runtime, conversation, prompt, true, remoteMessageId);
+    const busy = this.#busy(runtime);
+    const waitsInQueue = busy || (this.#queue.messages(conversationId).length > 0 && !this.#pauses.has(conversationId));
+    if (remoteMessageId === null && waitsInQueue && !(busy && steer && !isSlashCommand(prompt.text))) {
+      this.#enqueue(runtime, prompt);
+      this.#drain(runtime);
+      return;
+    }
+    if (!busy) {
+      this.#unpause(runtime);
+    }
+    await this.#send(runtime, conversation, prompt, true, remoteMessageId, busy && steer ? 'steer' : 'turn');
+  }
+
+  async queueSend(conversationId: ConversationId, messageId: string): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    const conversation = requireConversation(this.#workspace.state, conversationId);
+    const message = this.#queuedMessage(conversationId, messageId);
+    const busy = this.#busy(runtime);
+    if (busy && isSlashCommand(message.text)) {
+      throw new CommandError('conflict', QUEUED_COMMAND_WAITS);
+    }
+    this.#setQueue(
+      runtime,
+      this.#queue.messages(conversationId).filter((candidate) => candidate.id !== messageId),
+    );
+    if (!busy) {
+      this.#unpause(runtime);
+    }
+    await this.#send(
+      runtime,
+      conversation,
+      { text: message.text, attachments: message.attachments },
+      true,
+      null,
+      busy ? 'steer' : 'turn',
+      message.id,
+    );
+  }
+
+  async queueSendAll(conversationId: ConversationId): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    const conversation = requireConversation(this.#workspace.state, conversationId);
+    const messages = this.#queue.messages(conversationId);
+    if (messages.length < 2) {
+      throw new CommandError('conflict', SEND_ALL_SINGLE);
+    }
+    if (this.#busy(runtime)) {
+      throw new CommandError('conflict', SEND_ALL_WORKING);
+    }
+    if (this.#editors.has(conversationId)) {
+      throw new CommandError('conflict', SEND_ALL_EDITING);
+    }
+    if (messages.some((message) => isSlashCommand(message.text))) {
+      throw new CommandError('conflict', SEND_ALL_COMMAND);
+    }
+    const prompt = combinedQueue(messages);
+    const imageData = prompt.attachments.reduce(
+      (total, attachment) => total + (attachment.kind === 'image' ? attachment.data.length : 0),
+      0,
+    );
+    if (imageData > MAX_ATTACHMENTS_DATA_LENGTH) {
+      throw new CommandError('conflict', SEND_ALL_LIMITS);
+    }
+    this.#pauses.delete(conversationId);
+    this.#setQueue(runtime, []);
+    await this.#send(runtime, conversation, prompt, true, null, 'turn');
+  }
+
+  async queueEditing(
+    conversationId: ConversationId,
+    messageId: string | null,
+    client: ConversationClient,
+  ): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    if (messageId === null) {
+      if (this.#editors.delete(conversationId)) {
+        this.#publishQueue(runtime);
+        this.#drain(runtime);
+      }
+      return;
+    }
+    this.#queuedMessage(conversationId, messageId);
+    this.#editors.set(conversationId, { messageId, client });
+    this.#publishQueue(runtime);
+  }
+
+  async queueEdit(conversationId: ConversationId, messageId: string, text: string): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    const message = this.#queuedMessage(conversationId, messageId);
+    if (text.trim() === '' && message.attachments.length === 0) {
+      throw new CommandError('invalid_params', 'the message is empty');
+    }
+    if (this.#editors.get(conversationId)?.messageId === messageId) {
+      this.#editors.delete(conversationId);
+    }
+    this.#setQueue(
+      runtime,
+      this.#queue
+        .messages(conversationId)
+        .map((candidate) => (candidate.id === messageId ? { ...candidate, text } : candidate)),
+    );
+    this.#drain(runtime);
+  }
+
+  async queueDelete(conversationId: ConversationId, messageId: string): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    this.#queuedMessage(conversationId, messageId);
+    if (this.#editors.get(conversationId)?.messageId === messageId) {
+      this.#editors.delete(conversationId);
+    }
+    this.#setQueue(
+      runtime,
+      this.#queue.messages(conversationId).filter((candidate) => candidate.id !== messageId),
+    );
+    this.#drain(runtime);
+  }
+
+  async queueMove(conversationId: ConversationId, messageId: string, beforeId: string | null): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    const message = this.#queuedMessage(conversationId, messageId);
+    if (beforeId === messageId) {
+      return;
+    }
+    if (beforeId !== null) {
+      this.#queuedMessage(conversationId, beforeId);
+    }
+    const others = this.#queue.messages(conversationId).filter((candidate) => candidate.id !== messageId);
+    const position = beforeId === null ? others.length : others.findIndex((candidate) => candidate.id === beforeId);
+    this.#setQueue(runtime, [...others.slice(0, position), message, ...others.slice(position)]);
+    this.#drain(runtime);
+  }
+
+  async queueResume(conversationId: ConversationId): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    this.#unpause(runtime);
+    this.#drain(runtime);
+  }
+
+  async queueClear(conversationId: ConversationId): Promise<void> {
+    const runtime = await this.#loaded(conversationId);
+    this.#editors.delete(conversationId);
+    this.#pauses.delete(conversationId);
+    this.#setQueue(runtime, []);
+  }
+
+  #busy(runtime: Runtime): boolean {
+    return runtime.status.activity !== 'idle';
+  }
+
+  #queueOf(conversationId: ConversationId): MessageQueue {
+    return {
+      messages: this.#queue.messages(conversationId).map((message) => ({
+        id: message.id,
+        text: message.text,
+        attachments: promptAttachments({ text: message.text, attachments: message.attachments }),
+        at: message.at,
+      })),
+      pause: this.#queue.messages(conversationId).length === 0 ? null : (this.#pauses.get(conversationId) ?? null),
+      editing: this.#editors.get(conversationId)?.messageId ?? null,
+    };
+  }
+
+  #queuedMessage(conversationId: ConversationId, messageId: string): StoredMessage {
+    const message = this.#queue.messages(conversationId).find((candidate) => candidate.id === messageId);
+    if (message === undefined) {
+      throw new CommandError('not_found', QUEUED_MESSAGE_GONE);
+    }
+    return message;
+  }
+
+  #publishQueue(runtime: Runtime): void {
+    runtime.apply({ type: 'queue', queue: this.#queueOf(runtime.id) });
+  }
+
+  #setQueue(runtime: Runtime, messages: readonly StoredMessage[]): void {
+    this.#queue.set(runtime.id, messages);
+    if (messages.length === 0) {
+      this.#pauses.delete(runtime.id);
+    }
+    const editor = this.#editors.get(runtime.id);
+    if (editor !== undefined && !messages.some((message) => message.id === editor.messageId)) {
+      this.#editors.delete(runtime.id);
+    }
+    this.#publishQueue(runtime);
+  }
+
+  #enqueue(runtime: Runtime, prompt: Prompt): void {
+    this.#setQueue(runtime, [
+      ...this.#queue.messages(runtime.id),
+      { id: this.#options.newId(), text: prompt.text, attachments: [...prompt.attachments], at: this.#options.now() },
+    ]);
+  }
+
+  #unpause(runtime: Runtime): void {
+    if (this.#pauses.delete(runtime.id)) {
+      this.#publishQueue(runtime);
+    }
+  }
+
+  #pause(runtime: Runtime, reason: QueuePause): void {
+    if (this.#queue.messages(runtime.id).length > 0 && this.#pauses.get(runtime.id) !== reason) {
+      this.#pauses.set(runtime.id, reason);
+      this.#publishQueue(runtime);
+    }
+  }
+
+  #dropEditor(runtime: Runtime, client: ConversationClient): void {
+    if (this.#editors.get(runtime.id)?.client === client) {
+      this.#editors.delete(runtime.id);
+      this.#publishQueue(runtime);
+      this.#drain(runtime);
+    }
+  }
+
+  #nextQueued(runtime: Runtime): StoredMessage | null {
+    const head = this.#queue.messages(runtime.id)[0];
+    if (
+      head === undefined ||
+      this.#pauses.has(runtime.id) ||
+      this.#editors.get(runtime.id)?.messageId === head.id ||
+      runtime.pending.size > 0 ||
+      this.#disposed
+    ) {
+      return null;
+    }
+    return head;
+  }
+
+  #drain(runtime: Runtime): boolean {
+    const next = this.#busy(runtime) ? null : this.#nextQueued(runtime);
+    const conversation = this.#workspace.state.conversations.find((candidate) => candidate.id === runtime.id);
+    if (next === null || conversation === undefined) {
+      return false;
+    }
+    this.#setQueue(
+      runtime,
+      this.#queue.messages(runtime.id).filter((candidate) => candidate.id !== next.id),
+    );
+    void this.#send(
+      runtime,
+      conversation,
+      { text: next.text, attachments: next.attachments },
+      true,
+      null,
+      'turn',
+      next.id,
+    ).catch(() => undefined);
+    return true;
   }
 
   async continueInterrupted(conversationId: ConversationId): Promise<void> {
@@ -551,10 +867,12 @@ export class ConversationManager implements ConversationService {
     prompt: Prompt,
     names: boolean,
     remoteMessageId: string | null = null,
+    delivery: PromptDelivery = 'turn',
+    queuedId: string | null = null,
   ): Promise<void> {
     const conversationId = runtime.id;
     const now = this.#options.now();
-    const messageId = remoteMessageId ?? this.#options.newId();
+    const messageId = remoteMessageId ?? queuedId ?? this.#options.newId();
     const images = prompt.attachments.flatMap((attachment) =>
       attachment.kind === 'image' ? [{ mediaType: attachment.mediaType, data: attachment.data }] : [],
     );
@@ -569,7 +887,7 @@ export class ConversationManager implements ConversationService {
     if (remoteMessageId === null) {
       this.#options.remoteControl?.prompted(conversationId, messageId, prompt);
     }
-    session.prompt(prompt, messageId);
+    session.prompt(prompt, messageId, delivery);
     this.#options.interruptions?.turnStarted(conversationId);
     await this.#updateConversation(conversationId, (current) => ({
       ...current,
@@ -1269,6 +1587,9 @@ export class ConversationManager implements ConversationService {
         }
         runtime.current = null;
         this.#cancelRequests(runtime);
+        if (runtime.status.activity !== 'idle') {
+          this.#pause(runtime, 'failed');
+        }
         if (!this.#disposed) {
           this.#options.interruptions?.sessionEnded(runtime.id);
         }
@@ -1377,7 +1698,11 @@ export class ConversationManager implements ConversationService {
     this.#options.interruptions?.turnEnded(runtime.id);
     if (outcome.kind === 'failed') {
       this.#notice(runtime, 'error', outcome.message);
+      this.#pause(runtime, 'failed');
+    } else if (outcome.kind === 'interrupted') {
+      this.#pause(runtime, 'stopped');
     }
+    const next = this.#nextQueued(runtime);
     const now = this.#options.now();
     const awaited = runtime.status.background.length > 0;
     const cleared = runtime.resetInTurn && runtime.items.length === 0;
@@ -1398,9 +1723,16 @@ export class ConversationManager implements ConversationService {
           tokens,
         },
       });
-      this.#setStatus(runtime, { activity: 'idle', tokens: null, ...(awaited ? {} : { attention: true, headline }) });
+      this.#setStatus(runtime, {
+        activity: 'idle',
+        tokens: null,
+        ...(awaited || next !== null ? {} : { attention: true, headline }),
+      });
     }
     void this.#updateConversation(runtime.id, (current) => ({ ...current, lastActiveAt: now })).catch(() => undefined);
+    if (next !== null && this.#drain(runtime)) {
+      return;
+    }
     const state = this.#workspace.state;
     if (!awaited && (!shownConversations(state).has(runtime.id) || this.#movedAway(state, runtime))) {
       this.#closeSession(runtime);
@@ -1484,6 +1816,9 @@ export class ConversationManager implements ConversationService {
     for (const conversationId of this.#knownConversations) {
       if (!known.has(conversationId)) {
         void this.#options.clipboard?.forget(conversationId).catch(() => undefined);
+        this.#queue.set(conversationId, []);
+        this.#pauses.delete(conversationId);
+        this.#editors.delete(conversationId);
         this.#remoteControl.delete(conversationId);
         void this.#options.remoteControl?.disconnect(conversationId).catch(() => undefined);
       }

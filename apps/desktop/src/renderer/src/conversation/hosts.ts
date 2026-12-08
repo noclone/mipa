@@ -1,5 +1,12 @@
 import type { ConversationAttachment } from '@mipa/client';
-import { type ConversationId, type ConversationItem, layoutConversationIds, type WorkspaceState } from '@mipa/protocol';
+import {
+  type ConversationId,
+  type ConversationItem,
+  EMPTY_QUEUE,
+  layoutConversationIds,
+  type MessageQueue,
+  type WorkspaceState,
+} from '@mipa/protocol';
 import { type InjectionKey, inject, type Ref, readonly, ref, shallowReactive, watch } from 'vue';
 import type { CoreConnection } from '../core/connection';
 import type { DraftAttachment } from './attachments';
@@ -15,6 +22,8 @@ export class ConversationHost {
   readonly load: Readonly<Ref<ConversationLoad>>;
   readonly draft = ref<Draft>(EMPTY_DRAFT);
   readonly attachments = ref<readonly DraftAttachment[]>([]);
+  readonly queue: Readonly<Ref<MessageQueue>>;
+  readonly #queue = ref<MessageQueue>(EMPTY_QUEUE);
   readonly newFrom: Readonly<Ref<number | null>>;
   readonly findRequest: Readonly<Ref<number>>;
   readonly #findRequest = ref(0);
@@ -34,6 +43,7 @@ export class ConversationHost {
     this.items = items;
     this.#transcript = new Transcript(items);
     this.load = readonly(this.#load);
+    this.queue = this.#queue;
     this.newFrom = readonly(this.#newFrom);
     this.findRequest = readonly(this.#findRequest);
   }
@@ -65,12 +75,17 @@ export class ConversationHost {
     let attachment: ConversationAttachment;
     try {
       attachment = await this.#connection.attachConversation(this.conversationId, {
-        snapshot: (items) => {
+        snapshot: (items, _status, queue) => {
+          this.#queue.value = queue;
           this.#transcript.reset(items);
           this.#reads.loaded(items.length);
           this.#load.value = 'ready';
         },
         update: (update) => {
+          if (update.type === 'queue') {
+            this.#queue.value = update.queue;
+            return;
+          }
           this.#transcript.apply(update);
           if (update.type === 'reset') {
             this.#reads.reset(update.items.length);

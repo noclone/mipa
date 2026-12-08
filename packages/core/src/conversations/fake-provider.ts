@@ -3,6 +3,7 @@ import type {
   AgentProvider,
   FileRewind,
   Prompt,
+  PromptDelivery,
   ProviderListener,
   ProviderSession,
   ProviderSessionOptions,
@@ -13,6 +14,7 @@ export interface FakeSession {
   readonly listener: ProviderListener;
   readonly prompts: Prompt[];
   readonly messageIds: string[];
+  readonly deliveries: PromptDelivery[];
   readonly calls: string[];
   closed: boolean;
 }
@@ -35,12 +37,21 @@ export class FakeProvider implements AgentProvider {
   fileRewind: FileRewind = FILES_REWOUND;
 
   open(options: ProviderSessionOptions, listener: ProviderListener): ProviderSession {
-    const session: FakeSession = { options, listener, prompts: [], messageIds: [], calls: [], closed: false };
+    const session: FakeSession = {
+      options,
+      listener,
+      prompts: [],
+      messageIds: [],
+      deliveries: [],
+      calls: [],
+      closed: false,
+    };
     this.sessions.push(session);
     return {
-      prompt: (prompt, messageId) => {
+      prompt: (prompt, messageId, delivery) => {
         session.prompts.push(prompt);
         session.messageIds.push(messageId);
+        session.deliveries.push(delivery);
       },
       rewindFiles: async (messageId, dryRun) => {
         session.calls.push(`${dryRun ? 'preview' : 'rewind'}:${messageId}`);

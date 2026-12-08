@@ -11,7 +11,7 @@ An IDE for coding agents: Electron + Vue app (`apps/desktop`), a core daemon (`p
 
 ## Checking a change
 - `task check`: lint, type-check and unit tests.
-- `task e2e -- <phase>`: one end-to-end phase in an isolated mipa; screenshots in `~/Downloads/mipa-ui-shots/<phase>-e2e/`. The `restart`, `move`, `clipboard`, `hookenv`, `codecopy`, `question`, `scroll`, `background` and `suggestion` phases send real prompts: say so before running them.
+- `task e2e -- <phase>`: one end-to-end phase in an isolated mipa; screenshots in `~/Downloads/mipa-ui-shots/<phase>-e2e/`. The `restart`, `move`, `clipboard`, `hookenv`, `codecopy`, `question`, `scroll`, `background`, `suggestion` and `queue` phases send real prompts: say so before running them.
 - A UI change is done only when checked in the app (an e2e phase and its screenshots).
 
 ## Shipping a version

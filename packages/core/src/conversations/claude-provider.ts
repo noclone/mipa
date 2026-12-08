@@ -31,6 +31,7 @@ import type {
   AgentProvider,
   FileRewind,
   Prompt,
+  PromptDelivery,
   ProviderHistory,
   ProviderListener,
   ProviderSession,
@@ -190,7 +191,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   #wake: (() => void) | null = null;
   #closed = false;
 
-  push(prompt: Prompt, uuid: UUID): void {
+  push(prompt: Prompt, uuid: UUID, delivery: PromptDelivery): void {
     const remoteAttachments = prompt.remoteAttachments ?? [];
     this.#queue.push({
       type: 'user',
@@ -198,6 +199,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
       parent_tool_use_id: null,
       origin: { kind: 'human' },
       uuid,
+      ...(delivery === 'steer' ? { priority: 'now' as const } : {}),
       ...(remoteAttachments.length === 0 ? {} : { file_attachments: [...remoteAttachments] }),
     });
     this.#wake?.();
@@ -500,12 +502,12 @@ export class ClaudeProvider implements AgentProvider {
     );
 
     return {
-      prompt: (prompt, messageId) => {
+      prompt: (prompt, messageId, delivery) => {
         if (!isUuid(messageId)) {
           throw new Error(`the message id ${messageId} is not a UUID`);
         }
         background.prompted();
-        inbox.push(prompt, messageId);
+        inbox.push(prompt, messageId, delivery);
       },
       rewindFiles: async (messageId, dryRun): Promise<FileRewind> => {
         const result = await session.rewindFiles(messageId, { dryRun });

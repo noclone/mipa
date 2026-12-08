@@ -278,8 +278,40 @@ const conversationHandlers = (
     conversations.detach(conversationId, client);
     return {};
   },
-  'conversation.prompt': async (_client, { conversationId, text, attachments }) => {
-    await conversations.prompt(conversationId, { text, attachments });
+  'conversation.prompt': async (_client, { conversationId, text, attachments, steer }) => {
+    await conversations.prompt(conversationId, { text, attachments }, steer);
+    return {};
+  },
+  'conversation.queueSend': async (_client, { conversationId, messageId }) => {
+    await conversations.queueSend(conversationId, messageId);
+    return {};
+  },
+  'conversation.queueSendAll': async (_client, { conversationId }) => {
+    await conversations.queueSendAll(conversationId);
+    return {};
+  },
+  'conversation.queueEditing': async (client, { conversationId, messageId }) => {
+    await conversations.queueEditing(conversationId, messageId, client);
+    return {};
+  },
+  'conversation.queueEdit': async (_client, { conversationId, messageId, text }) => {
+    await conversations.queueEdit(conversationId, messageId, text);
+    return {};
+  },
+  'conversation.queueDelete': async (_client, { conversationId, messageId }) => {
+    await conversations.queueDelete(conversationId, messageId);
+    return {};
+  },
+  'conversation.queueMove': async (_client, { conversationId, messageId, beforeId }) => {
+    await conversations.queueMove(conversationId, messageId, beforeId);
+    return {};
+  },
+  'conversation.queueResume': async (_client, { conversationId }) => {
+    await conversations.queueResume(conversationId);
+    return {};
+  },
+  'conversation.queueClear': async (_client, { conversationId }) => {
+    await conversations.queueClear(conversationId);
     return {};
   },
   'conversation.clipboard': async (_client, { conversationId }) => ({

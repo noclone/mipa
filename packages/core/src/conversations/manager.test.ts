@@ -157,6 +157,7 @@ describe('ConversationManager', () => {
         background: [],
         remoteControl: null,
       },
+      queue: { messages: [], pause: null, editing: null },
     });
     expect(provider.sessions).toHaveLength(0);
   });
@@ -333,6 +334,7 @@ describe('ConversationManager', () => {
         remoteControl: null,
       },
     ]);
+    provider.last.listener.turnEnded({ kind: 'completed' }, NO_TOKENS);
     await manager.prompt(conversationId, textPrompt('and the tests'));
     expect(provider.sessions).toHaveLength(1);
     expect(provider.last.prompts).toEqual([textPrompt('fix the build\nplease'), textPrompt('and the tests')]);
@@ -532,7 +534,7 @@ describe('ConversationManager', () => {
     const tokens = { input: 10, cacheCreation: 20, cacheRead: 300, output: 40 };
     await manager.prompt(conversationId, textPrompt('hi'));
     tick(200);
-    await manager.prompt(conversationId, textPrompt('and more'));
+    await manager.prompt(conversationId, textPrompt('and more'), true);
     const [first, second] = provider.last.messageIds;
     await manager.interrupt(conversationId);
     expect(provider.last.calls).toEqual(['interrupt']);

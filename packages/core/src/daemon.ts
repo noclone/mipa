@@ -10,6 +10,7 @@ import { shimEnvironment, writeShims } from './conversations/clipboard-shims';
 import { InterruptionLog } from './conversations/interruptions';
 import { ConversationManager } from './conversations/manager';
 import type { AgentProvider } from './conversations/provider';
+import { QueuedMessageStore } from './conversations/queued-messages';
 import { childEnvironment, findExecutable } from './environment';
 import { FileManager } from './files';
 import { GitManager } from './git';
@@ -116,6 +117,10 @@ export const startDaemon = async (
       onError: (error) => log(`recording a copied text failed: ${error}`),
     });
     await clipboard.open();
+    const queuedMessages = new QueuedMessageStore(path.join(paths.stateDir, 'queued-messages.json'), {
+      onError: (error) => log(`saving the queued messages failed: ${error}`),
+    });
+    await queuedMessages.open();
     const todoImages = new TodoImageStore(path.join(paths.stateDir, 'todo-images'), {
       workspace,
       newId: randomUUID,
@@ -181,6 +186,7 @@ export const startDaemon = async (
       now: Date.now,
       interruptions,
       clipboard,
+      queue: queuedMessages,
       sessionEnv: (conversationId) => shimEnvironment(process.env, shimDirectory, clipboard.inbox, conversationId),
       tools: (conversationId) => [
         ...createAgentTools(
@@ -270,6 +276,7 @@ export const startDaemon = async (
           git.dispose();
           await remoteControl.dispose();
           conversations.dispose();
+          await queuedMessages.close();
           await terminalHistory.save(terminals.saveScreens());
           terminals.dispose();
           await server.close();

@@ -2774,6 +2774,168 @@ try {
     console.log('INFO footer', JSON.stringify(footer));
     check('the finished turn shows its tokens', /tokens/.test(String(footer)));
     await shot('w3-finished');
+  } else if (phase === 'queue') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'queue' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await core.call('conversation.setPermissionMode', { conversationId, mode: 'bypassPermissions' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    const rows = () =>
+      evaluate(`[...document.querySelectorAll('.queue .row .line, .queue .row .full')].map((x) => x.innerText)`);
+    const header = () => evaluate(`document.querySelector('.queue .header')?.innerText ?? null`);
+    const chatHas = (text) =>
+      evaluate(
+        `[...document.querySelectorAll('.items .message .bubble')].some((x) => x.innerText.includes(${JSON.stringify(text)}))`,
+      );
+    const hoverRow = async (index) => {
+      const r = await rectOf(`.queue .rows > li:nth-child(${index})`);
+      await mouse('mouseMoved', r.cx, r.cy);
+      await sleep(250);
+    };
+    const clickIn = async (selector) => {
+      const r = await rectOf(selector);
+      if (r === null) throw new Error(`nothing to click: ${selector}`);
+      await click(r.cx, r.cy);
+    };
+    const sleepPrompt = (seconds, word) =>
+      `Run exactly this shell command with the Bash tool, in the foreground, and wait for it: \`python3 -c 'import time; time.sleep(${seconds})'\`. Then reply with exactly ${word} and nothing else.`;
+
+    await sendPrompt(sleepPrompt(45, 'DONE-ONE'));
+    await waitFor('the agent works', `document.querySelector('.running') !== null`, 60000);
+    await sendPrompt('Reply with exactly QUEUED-A.');
+    await sendPrompt('Reply with exactly QUEUED-B.');
+    await sendPrompt('Reply with exactly QUEUED-C.');
+    await waitFor('three cards are queued', `document.querySelectorAll('.queue .rows > li').length === 3`, 5000);
+    check('the queue is titled Queued', /^Queued/.test(String(await header())), await header());
+    check('a queued message is not in the chat yet', !(await chatHas('QUEUED-A')));
+    check(
+      'the cards offer Steer while the agent works',
+      (await evaluate(`[...document.querySelectorAll('.queue .action')].map((x) => x.innerText.trim())`)).every(
+        (label) => label === 'Steer',
+      ),
+    );
+    check(
+      'the first card is the one Ctrl+Shift+Enter steers',
+      await evaluate(`document.querySelector('.queue .rows > li:nth-child(1) .action.head') !== null`),
+    );
+    await shot('q1-queued');
+
+    await hoverRow(2);
+    await shot('q2-row-hover');
+    await clickIn('.queue .rows > li:nth-child(2) [aria-label="Edit message"]');
+    await waitFor('the card opens for editing', `document.activeElement?.matches('.queue textarea') === true`, 5000);
+    await chord({ key: 'a', code: 'KeyA', ctrl: true });
+    await typeText('Reply with exactly EDITED-B.');
+    await shot('q3-editing');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor('the edit is saved', `document.querySelector('.queue textarea') === null`, 5000);
+    check(
+      'the card holds the edited text',
+      JSON.stringify(await rows()) ===
+        JSON.stringify([
+          'Reply with exactly QUEUED-A.',
+          'Reply with exactly EDITED-B.',
+          'Reply with exactly QUEUED-C.',
+        ]),
+      JSON.stringify(await rows()),
+    );
+    await evaluate(`document.querySelector('.queue .rows > li:nth-child(3) .grip').focus()`);
+    await chord({ key: 'ArrowUp', code: 'ArrowUp' });
+    await sleep(300);
+    check(
+      'the Up key moves a card up',
+      JSON.stringify(await rows()) ===
+        JSON.stringify([
+          'Reply with exactly QUEUED-A.',
+          'Reply with exactly QUEUED-C.',
+          'Reply with exactly EDITED-B.',
+        ]),
+      JSON.stringify(await rows()),
+    );
+    await hoverRow(2);
+    await clickIn('.queue .rows > li:nth-child(2) [aria-label="Delete"]');
+    await sleep(300);
+    check(
+      'Delete removes the card',
+      JSON.stringify(await rows()) === JSON.stringify(['Reply with exactly QUEUED-A.', 'Reply with exactly EDITED-B.']),
+      JSON.stringify(await rows()),
+    );
+    await shot('q4-reordered');
+
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('Also put the word STEERED-NOW in your final reply.');
+    check(
+      'with a draft, the send button stays while the agent works',
+      (await evaluate(`document.querySelector('.composer .round.send')?.title ?? null`)) === 'Ctrl+Enter to steer',
+    );
+    await chord({ key: 'Enter', code: 'Enter', ctrl: true });
+    await waitFor(
+      'the steered message shows in the chat at once',
+      `[...document.querySelectorAll('.items .message .bubble')].some((x) => x.innerText.includes('STEERED-NOW'))`,
+      3000,
+    );
+    check('the steered message is not queued', !JSON.stringify(await rows()).includes('STEERED-NOW'));
+    await shot('q5-steered');
+    await waitFor(
+      'the first queued card goes once the turn ends',
+      `[...document.querySelectorAll('.items .message .bubble')].some((x) => x.innerText.includes('QUEUED-A'))`,
+      180000,
+    );
+    check(
+      'the steered turn ended without an error',
+      await evaluate(`document.querySelector('.items .notice.error') === null`),
+      await evaluate(`document.querySelector('.items .notice.error')?.innerText ?? ''`),
+    );
+    await shot('q6-first-card-sent');
+    await waitFor('the queue empties', `document.querySelector('.queue') === null`, 180000);
+    await waitIdle('the queued turns are done', 180000);
+    check('the edited card was sent', await chatHas('EDITED-B'));
+    await shot('q7-drained');
+
+    await sendPrompt(sleepPrompt(30, 'DONE-TWO'));
+    await waitFor('the agent works again', `document.querySelector('.running') !== null`, 60000);
+    await sendPrompt('Reply with exactly AFTER-STOP-1.');
+    await sendPrompt('Reply with exactly AFTER-STOP-2.');
+    await waitFor('two cards are queued', `document.querySelectorAll('.queue .rows > li').length === 2`, 5000);
+    check(
+      'Send all waits for the agent',
+      await evaluate(
+        `[...document.querySelectorAll('.queue .header button')].find((x) => x.innerText.includes('Send all'))?.disabled === true`,
+      ),
+    );
+    await clickIn('.composer .round.stop');
+    await waitFor(
+      'the queue pauses after a Stop',
+      `/Paused/.test(document.querySelector('.queue .header')?.innerText ?? '')`,
+      60000,
+    );
+    await sleep(1500);
+    check('the paused queue sends nothing', !(await chatHas('AFTER-STOP-1')));
+    check(
+      'the paused queue offers Clear all and Resume',
+      /Clear all/.test(String(await header())) && /Resume/.test(String(await header())),
+      await header(),
+    );
+    check(
+      'the cards offer Send while the agent is idle',
+      (await evaluate(`[...document.querySelectorAll('.queue .action')].map((x) => x.innerText.trim())`)).every(
+        (label) => label === 'Send',
+      ),
+    );
+    await shot('q8-paused');
+    await clickText('.queue .header button', 'Send all');
+    await waitFor(
+      'Send all sends the cards as one message',
+      `[...document.querySelectorAll('.items .message .bubble')].some((x) => x.innerText.includes('Queued #2'))`,
+      15000,
+    );
+    check('the queue is gone', await evaluate(`document.querySelector('.queue') === null`));
+    await waitIdle('the merged turn is done', 180000);
+    await shot('q9-sent-all');
   } else if (phase === 'terminals') {
     const SEPARATOR = '──────── mipa restarted ────────';
     const historyDir = path.join(stateBase, 'mipa', 'terminals');

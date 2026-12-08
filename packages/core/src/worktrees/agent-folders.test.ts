@@ -248,6 +248,8 @@ describe('one active agent per folder', () => {
     await Promise.all([first, second]);
     expect(created).toHaveLength(1);
     expect(conversation(id)?.projectId).toBe('wt-1');
+    expect(provider.last.prompts.map((prompt) => prompt.text)).toEqual(['one']);
+    provider.last.listener.turnEnded({ kind: 'completed' }, NO_TOKENS);
     expect(provider.last.prompts.map((prompt) => prompt.text)).toEqual(['one', 'two']);
   });
 

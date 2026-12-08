@@ -7,6 +7,7 @@ import {
   type ConversationStatus,
   type ConversationUpdate,
   type ErrorCode,
+  type MessageQueue,
   type MethodName,
   type MethodParams,
   type MethodResult,
@@ -67,7 +68,7 @@ export type FilesChangeListener = (projectId: ProjectId, path: RelativePath) => 
 export type GitChangeListener = (projectId: ProjectId) => void;
 
 export interface ConversationHandlers {
-  snapshot(items: ConversationItem[], status: ConversationStatus): void;
+  snapshot(items: ConversationItem[], status: ConversationStatus, queue: MessageQueue): void;
   update(update: ConversationUpdate): void;
 }
 
@@ -298,7 +299,7 @@ export class CoreClient {
       handlers,
       request: (answered) => this.#request('conversation.attach', { conversationId }, answered),
       detach: () => this.#request('conversation.detach', { conversationId }),
-      deliver: ({ items, status }) => handlers.snapshot(items, status),
+      deliver: ({ items, status, queue }) => handlers.snapshot(items, status, queue),
       replay: (update) => handlers.update(update),
     });
   }

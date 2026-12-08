@@ -17,6 +17,9 @@ export class Transcript {
   }
 
   apply(update: ConversationUpdate): void {
+    if (update.type === 'queue') {
+      return;
+    }
     if (update.type === 'reset') {
       this.reset(update.items);
       return;

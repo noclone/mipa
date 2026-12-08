@@ -186,8 +186,29 @@ export const ConversationItem = z.discriminatedUnion('kind', [
 ]);
 export type ConversationItem = z.infer<typeof ConversationItem>;
 
+export const QueuedMessage = z.object({
+  id: z.string().min(1),
+  text: z.string(),
+  attachments: z.array(UserAttachment),
+  at: Timestamp,
+});
+export type QueuedMessage = z.infer<typeof QueuedMessage>;
+
+export const QueuePause = z.enum(['stopped', 'failed', 'restarted']);
+export type QueuePause = z.infer<typeof QueuePause>;
+
+export const MessageQueue = z.object({
+  messages: z.array(QueuedMessage),
+  pause: QueuePause.nullable(),
+  editing: z.string().min(1).nullable(),
+});
+export type MessageQueue = z.infer<typeof MessageQueue>;
+
+export const EMPTY_QUEUE: MessageQueue = { messages: [], pause: null, editing: null };
+
 export const ConversationUpdate = z.discriminatedUnion('type', [
   z.object({ type: z.literal('item'), item: ConversationItem }),
+  z.object({ type: z.literal('queue'), queue: MessageQueue }),
   z.object({ type: z.literal('textDelta'), itemId: z.string().min(1), text: z.string() }),
   z.object({ type: z.literal('reset'), items: z.array(ConversationItem) }),
 ]);

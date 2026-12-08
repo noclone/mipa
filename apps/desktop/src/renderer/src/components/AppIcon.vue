@@ -74,7 +74,11 @@ export type IconName =
   | 'clipboard'
   | 'lightbulb'
   | 'listChecks'
-  | 'smartphone';
+  | 'smartphone'
+  | 'listEnd'
+  | 'cornerDownRight'
+  | 'send'
+  | 'gripVertical';
 
 withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 15 });
 </script>
@@ -136,6 +140,20 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 15 });
       <path d="M12 17h.01" />
     </template>
     <path v-else-if="name === 'pencil'" d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    <path v-else-if="name === 'listEnd'" d="M16 5H3M16 12H3M9 19H3m13-3-3 3 3 3M21 5v12a2 2 0 0 1-2 2h-6" />
+    <path v-else-if="name === 'cornerDownRight'" d="m15 10 5 5-5 5M4 4v7a4 4 0 0 0 4 4h12" />
+    <path
+      v-else-if="name === 'send'"
+      d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11zM21.854 2.147l-10.94 10.939"
+    />
+    <template v-else-if="name === 'gripVertical'">
+      <circle cx="9" cy="12" r="1" />
+      <circle cx="9" cy="5" r="1" />
+      <circle cx="9" cy="19" r="1" />
+      <circle cx="15" cy="12" r="1" />
+      <circle cx="15" cy="5" r="1" />
+      <circle cx="15" cy="19" r="1" />
+    </template>
     <template v-else-if="name === 'squareTerminal'">
       <path d="m7 11 2-2-2-2M11 13h4" />
       <rect x="3" y="3" width="18" height="18" rx="2" />

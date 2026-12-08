@@ -40,7 +40,11 @@ const props = defineProps<{
   interruptLabel: string;
   replied: boolean;
 }>();
-const emit = defineEmits<{ send: [draft: Draft, attachments: readonly DraftAttachment[]]; interrupt: [] }>();
+const emit = defineEmits<{
+  send: [draft: Draft, attachments: readonly DraftAttachment[], steer: boolean];
+  steerQueued: [];
+  interrupt: [];
+}>();
 const clipboardCopied = ref(false);
 let clipboardTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -391,7 +395,7 @@ const runLocal = (text: string): boolean => {
   return true;
 };
 
-const send = (): void => {
+const send = (steer = false): void => {
   if (sideMode.value) {
     sendAside();
     return;
@@ -404,8 +408,26 @@ const send = (): void => {
   if (text !== null && runLocal(text)) {
     return;
   }
-  emit('send', draft.value, attachments.value);
+  emit('send', draft.value, attachments.value, steer);
 };
+
+const steer = (): boolean => {
+  if (!busy.value || sideMode.value) {
+    return false;
+  }
+  send(true);
+  return true;
+};
+
+const steerQueued = (): boolean => {
+  if (!busy.value) {
+    return false;
+  }
+  emit('steerQueued');
+  return true;
+};
+
+const stops = computed(() => busy.value && empty.value);
 
 const removeCommandText = (): void => {
   editor?.replaceStartOfFirstLine('', consumedAfterCursor(cursor.value?.after ?? ''));
@@ -441,7 +463,7 @@ const sendCommand = (command: SlashCommand): void => {
     return;
   }
   problem.value = null;
-  emit('send', draftFromText(`/${command.name}`), attachments.value);
+  emit('send', draftFromText(`/${command.name}`), attachments.value, false);
 };
 
 const closeMcp = (): void => {
@@ -524,7 +546,9 @@ onMounted(() => {
       cursor.value = editor?.firstLineAroundCursor() ?? null;
     },
     handleKey: onKey,
-    submit: send,
+    submit: () => send(),
+    submitAlternate: steer,
+    steerQueued,
     pasteFiles: takeImages,
     dropFiles: takeImages,
   });
@@ -707,7 +731,7 @@ defineExpose({
       </button>
       <ContextRing v-if="status.context !== null" :context="status.context" />
       <button
-        v-if="busy"
+        v-if="stops"
         type="button"
         class="round stop"
         :title="interruptLabel"
@@ -720,10 +744,10 @@ defineExpose({
         v-else
         type="button"
         class="round send"
-        title="Send"
+        :title="busy && !sideMode ? 'Ctrl+Enter to steer' : 'Send'"
         aria-label="Send"
         :disabled="empty || tooLarge !== null"
-        @click="send"
+        @click="send()"
       >
         <AppIcon name="arrowUp" :size="16" />
       </button>

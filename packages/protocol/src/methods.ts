@@ -8,6 +8,7 @@ import {
   MAX_ATTACHMENTS_DATA_LENGTH,
   MAX_IMAGE_BYTES,
   McpServer,
+  MessageQueue,
   PermissionAnswer,
   PromptAttachment,
   QuestionAnswer,
@@ -290,7 +291,7 @@ export const methods = {
   },
   'conversation.attach': {
     params: z.object({ conversationId: ConversationId }),
-    result: z.object({ items: z.array(ConversationItem), status: ConversationStatus }),
+    result: z.object({ items: z.array(ConversationItem), status: ConversationStatus, queue: MessageQueue }),
   },
   'conversation.detach': {
     params: z.object({ conversationId: ConversationId }),
@@ -302,6 +303,7 @@ export const methods = {
         conversationId: ConversationId,
         text: z.string(),
         attachments: z.array(PromptAttachment).default([]),
+        steer: z.boolean().default(false),
       })
       .refine((params) => params.text.trim() !== '' || params.attachments.length > 0, 'the message is empty')
       .refine(
@@ -310,6 +312,42 @@ export const methods = {
           MAX_ATTACHMENTS_DATA_LENGTH,
         'the attached images are too large to send together',
       ),
+    result: Empty,
+  },
+  'conversation.queueSend': {
+    params: z.object({ conversationId: ConversationId, messageId: z.string().min(1) }),
+    result: Empty,
+  },
+  'conversation.queueSendAll': {
+    params: z.object({ conversationId: ConversationId }),
+    result: Empty,
+  },
+  'conversation.queueEditing': {
+    params: z.object({ conversationId: ConversationId, messageId: z.string().min(1).nullable() }),
+    result: Empty,
+  },
+  'conversation.queueEdit': {
+    params: z.object({ conversationId: ConversationId, messageId: z.string().min(1), text: z.string() }),
+    result: Empty,
+  },
+  'conversation.queueDelete': {
+    params: z.object({ conversationId: ConversationId, messageId: z.string().min(1) }),
+    result: Empty,
+  },
+  'conversation.queueMove': {
+    params: z.object({
+      conversationId: ConversationId,
+      messageId: z.string().min(1),
+      beforeId: z.string().min(1).nullable(),
+    }),
+    result: Empty,
+  },
+  'conversation.queueResume': {
+    params: z.object({ conversationId: ConversationId }),
+    result: Empty,
+  },
+  'conversation.queueClear': {
+    params: z.object({ conversationId: ConversationId }),
     result: Empty,
   },
   'conversation.fork': {
@@ -669,6 +707,14 @@ export const CONVERSATION_METHOD_NAMES = [
   'conversation.attach',
   'conversation.detach',
   'conversation.prompt',
+  'conversation.queueSend',
+  'conversation.queueSendAll',
+  'conversation.queueEditing',
+  'conversation.queueEdit',
+  'conversation.queueDelete',
+  'conversation.queueMove',
+  'conversation.queueResume',
+  'conversation.queueClear',
   'conversation.interrupt',
   'conversation.answerPermission',
   'conversation.answerQuestion',

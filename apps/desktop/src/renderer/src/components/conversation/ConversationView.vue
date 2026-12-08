@@ -8,6 +8,7 @@ import { CardReveal, CardRevealKey } from '../../conversation/card-reveal';
 import { chatBlocks } from '../../conversation/chat-blocks';
 import { type Draft, draftAfterRewind, draftPromptText, EMPTY_DRAFT, isDraftBlank } from '../../conversation/draft';
 import { useConversationHosts } from '../../conversation/hosts';
+import { headSteerable } from '../../conversation/queue';
 import { REWIND_SCOPES, rewindableMessages, rewindChoices } from '../../conversation/rewind-choices';
 import { threadItems } from '../../conversation/threads';
 import { useCore } from '../../core/connection';
@@ -21,6 +22,7 @@ import BackgroundWaiting from './BackgroundWaiting.vue';
 import ChatFindBar from './ChatFindBar.vue';
 import ConversationItemView from './ConversationItemView.vue';
 import MessageComposer from './MessageComposer.vue';
+import MessageQueue from './MessageQueue.vue';
 import QuestionDock from './QuestionDock.vue';
 import ReminderCard from './ReminderCard.vue';
 import RunningBlock from './RunningBlock.vue';
@@ -144,7 +146,7 @@ const runCommand = (commandId: string): void => {
   }
 };
 
-const send = (draft: Draft, attachments: readonly DraftAttachment[]): void => {
+const send = (draft: Draft, attachments: readonly DraftAttachment[], steer: boolean): void => {
   host.draft.value = EMPTY_DRAFT;
   host.attachments.value = [];
   host.clearNew();
@@ -155,6 +157,7 @@ const send = (draft: Draft, attachments: readonly DraftAttachment[]): void => {
       conversationId: props.conversationId,
       text: draftPromptText(draft, attachments),
       attachments: promptAttachments(attachments),
+      steer,
     })
     .catch(() => {
       if (isDraftBlank(host.draft.value) && host.attachments.value.length === 0) {
@@ -162,6 +165,15 @@ const send = (draft: Draft, attachments: readonly DraftAttachment[]): void => {
         host.attachments.value = attachments;
       }
     });
+};
+
+const steerQueued = (): void => {
+  const head = headSteerable(host.queue.value, busy.value);
+  if (head !== null) {
+    void core
+      .request('conversation.queueSend', { conversationId: props.conversationId, messageId: head.id })
+      .catch(() => undefined);
+  }
 };
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -345,6 +357,12 @@ watch(
     <div class="composer-area">
       <div v-if="rewindError !== null" class="composer-error" role="alert">{{ rewindError }}</div>
       <ReminderCard v-if="status.reminder !== null" :conversation-id="conversationId" :reminder="status.reminder" />
+      <MessageQueue
+        :conversation-id="conversationId"
+        :queue="host.queue.value"
+        :working="busy"
+        @done="focusInput"
+      />
       <QuestionDock
         v-if="pendingQuestion !== null"
         :key="pendingQuestion.id"
@@ -362,6 +380,7 @@ watch(
         :replied="host.items.some((item) => item.kind === 'turn')"
         :interrupt-label="interruptKey === null ? 'Interrupt' : `Interrupt (${interruptKey})`"
         @send="send"
+        @steer-queued="steerQueued"
         @interrupt="runCommand('conversation.interrupt')"
       />
     </div>

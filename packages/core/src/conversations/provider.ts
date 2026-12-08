@@ -63,6 +63,8 @@ export interface Prompt {
   readonly remoteAttachments?: readonly unknown[];
 }
 
+export type PromptDelivery = 'turn' | 'steer';
+
 export interface MirroredPermission {
   readonly requestId: string;
   readonly toolUseId: string;
@@ -127,7 +129,7 @@ export interface FileRewind {
 }
 
 export interface ProviderSession {
-  prompt(prompt: Prompt, messageId: string): void;
+  prompt(prompt: Prompt, messageId: string, delivery: PromptDelivery): void;
   rewindFiles(messageId: string, dryRun: boolean): Promise<FileRewind>;
   interrupt(): Promise<void>;
   setModel(model: string | null): Promise<void>;

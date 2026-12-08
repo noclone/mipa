@@ -15,6 +15,8 @@ export interface PromptEditorOptions {
   clearPill(container: HTMLElement): void;
   changed(draft: Draft): void;
   submit(): void;
+  submitAlternate?(): boolean;
+  steerQueued?(): boolean;
   pasteFiles(files: readonly File[]): boolean;
   dropFiles(files: readonly File[]): boolean;
   handleKey(event: KeyboardEvent): boolean;
@@ -107,6 +109,8 @@ export const createPromptEditor = (mount: HTMLElement, options: PromptEditorOpti
         options.submit();
         return true;
       },
+      'Mod-Enter': () => options.submitAlternate?.() ?? false,
+      'Mod-Shift-Enter': () => options.steerQueued?.() ?? false,
       'Shift-Enter': splitBlock,
       'Mod-z': undo,
       'Mod-y': redo,

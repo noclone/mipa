@@ -264,7 +264,7 @@ describe('ClaudeProvider', () => {
     const { provider, queries, placed } = setup();
     const { listener } = recordingListener();
     const session = provider.open({ ...sessionOptions, resume: 'session-1', model: 'opus', effort: 'high' }, listener);
-    session.prompt(hello, MESSAGE_ID);
+    session.prompt(hello, MESSAGE_ID, 'turn');
     await settle();
     expect(placed).toEqual([['session-1', '/work/app']]);
     const started = lastQuery(queries);
@@ -318,10 +318,21 @@ describe('ClaudeProvider', () => {
     });
   });
 
+  it('sends a steered message with the priority that folds it into the running turn at once', async () => {
+    const { provider, queries } = setup();
+    const session = provider.open(sessionOptions, recordingListener().listener);
+    session.prompt(hello, MESSAGE_ID, 'turn');
+    session.prompt(hello, '1b6e1d4a-8f0c-4d7e-9a51-2f3c4b5d6e7f', 'steer');
+    await settle();
+    const [plain, steered] = lastQuery(queries).prompts as unknown as Record<string, unknown>[];
+    expect(plain && 'priority' in plain).toBe(false);
+    expect(steered?.priority).toBe('now');
+  });
+
   it('refuses a message id that is not a UUID, since the CLI keys its checkpoints by it', () => {
     const { provider } = setup();
     const session = provider.open(sessionOptions, recordingListener().listener);
-    expect(() => session.prompt(hello, 'not-a-uuid')).toThrow('not a UUID');
+    expect(() => session.prompt(hello, 'not-a-uuid', 'turn')).toThrow('not a UUID');
   });
 
   it('forks the resumed session at the kept message when the conversation was rewound', () => {
@@ -502,7 +513,7 @@ describe('ClaudeProvider', () => {
   it('reports the background tasks that are real work, leaving ambient watchers out', async () => {
     const { provider, queries } = setup();
     const { recorded, listener } = recordingListener();
-    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID);
+    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID, 'turn');
     await settle();
     lastQuery(queries).output.push({
       type: 'system',
@@ -519,7 +530,7 @@ describe('ClaudeProvider', () => {
   it('follows background tasks on their tool cards, opens a turn when one ends while idle, and stops them on exit', async () => {
     const { provider, queries } = setup();
     const { recorded, listener } = recordingListener();
-    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID);
+    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID, 'turn');
     await settle();
     const { output } = lastQuery(queries);
     output.push({
@@ -649,7 +660,7 @@ describe('ClaudeProvider', () => {
   it('adds no turn opener for a background task that ends during a turn', async () => {
     const { provider, queries } = setup();
     const { recorded, listener } = recordingListener();
-    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID);
+    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID, 'turn');
     await settle();
     lastQuery(queries).output.push({
       type: 'system',
@@ -668,7 +679,9 @@ describe('ClaudeProvider', () => {
   it('reports the session and weekly limits, as percentages with reset times in milliseconds', async () => {
     const { provider, queries } = setup();
     const { recorded, listener } = recordingListener();
-    provider.open({ ...sessionOptions, env: { MIPA_CONVERSATION_ID: 'c1' } }, listener).prompt(hello, MESSAGE_ID);
+    provider
+      .open({ ...sessionOptions, env: { MIPA_CONVERSATION_ID: 'c1' } }, listener)
+      .prompt(hello, MESSAGE_ID, 'turn');
     await settle();
     expect(lastQuery(queries).options.env).toMatchObject({ HOME: '/home/me', MIPA_CONVERSATION_ID: 'c1' });
     const output = lastQuery(queries).output;
@@ -757,6 +770,7 @@ describe('ClaudeProvider', () => {
         ],
       },
       MESSAGE_ID,
+      'turn',
     );
     await settle();
     expect(lastQuery(queries).prompts[0]?.message.content).toEqual([
@@ -859,7 +873,7 @@ describe('ClaudeProvider', () => {
   it('closes at once when the CLI cannot be found', async () => {
     const { provider, queries } = setup(null);
     const { recorded, listener } = recordingListener();
-    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID);
+    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID, 'turn');
     await settle();
     expect(queries).toHaveLength(0);
     expect(recorded.closed).toBe(MISSING_EXECUTABLE);
@@ -1182,8 +1196,12 @@ describe('mcpServerOf', () => {
     const { provider, queries } = setup();
     const { listener } = recordingListener();
     const session = provider.open(sessionOptions, listener);
-    session.prompt({ text: 'describe this', attachments: [], remoteAttachments: [{ file_uuid: 'f1' }] }, MESSAGE_ID);
-    session.prompt(hello, '1b6e1d4a-8f0c-4d7e-9a51-2f3c4b5d6e7f');
+    session.prompt(
+      { text: 'describe this', attachments: [], remoteAttachments: [{ file_uuid: 'f1' }] },
+      MESSAGE_ID,
+      'turn',
+    );
+    session.prompt(hello, '1b6e1d4a-8f0c-4d7e-9a51-2f3c4b5d6e7f', 'turn');
     await settle();
     const [withPhoto, plain] = lastQuery(queries).prompts as unknown as Record<string, unknown>[];
     expect(withPhoto?.file_attachments).toEqual([{ file_uuid: 'f1' }]);
