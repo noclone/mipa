@@ -187,6 +187,7 @@ export const startDaemon = async (
       interruptions,
       clipboard,
       queue: queuedMessages,
+      worktreesFolder: (projectId): Promise<string | null> => worktrees.worktreesFolder(projectId),
       sessionEnv: (conversationId) => shimEnvironment(process.env, shimDirectory, clipboard.inbox, conversationId),
       tools: (conversationId) => [
         ...createAgentTools(

@@ -150,14 +150,14 @@ describe('externalSessionItems', () => {
     const p = 'p' as ProjectId;
     expect(
       externalSessionItems(withKnown, [
-        { projectId: p, sessionId: 's1', title: 'Fix the build', lastActiveAt: 3 },
-        { projectId: p, sessionId: 's2', title: ' ', lastActiveAt: 2 },
-        { projectId: p, sessionId: 'known', title: 'Linked', lastActiveAt: 1 },
-        { projectId: 'gone' as ProjectId, sessionId: 's3', title: 'Orphan', lastActiveAt: 1 },
+        { projectId: p, sessionId: 's1', title: 'Fix the build', lastActiveAt: 3, worktree: null },
+        { projectId: p, sessionId: 's2', title: ' ', lastActiveAt: 2, worktree: 'capelin' },
+        { projectId: p, sessionId: 'known', title: 'Linked', lastActiveAt: 1, worktree: null },
+        { projectId: 'gone' as ProjectId, sessionId: 's3', title: 'Orphan', lastActiveAt: 1, worktree: null },
       ]),
     ).toEqual([
       { id: 'external:p:s1', label: 'Fix the build', detail: 'app · Claude Code session' },
-      { id: 'external:p:s2', label: 's2', detail: 'app · Claude Code session' },
+      { id: 'external:p:s2', label: 's2', detail: 'app · capelin · Claude Code session' },
     ]);
   });
 });
@@ -189,8 +189,14 @@ describe('resumeItems', () => {
       ],
     };
     const sessions = [
-      { projectId: 'p' as ProjectId, sessionId: 's1', title: 'From the terminal', lastActiveAt: at(5, 20) },
-      { projectId: 'q' as ProjectId, sessionId: 's2', title: 'Other project', lastActiveAt: at(6, 17) },
+      {
+        projectId: 'p' as ProjectId,
+        sessionId: 's1',
+        title: 'From the terminal',
+        lastActiveAt: at(5, 20),
+        worktree: null,
+      },
+      { projectId: 'q' as ProjectId, sessionId: 's2', title: 'Other project', lastActiveAt: at(6, 17), worktree: null },
     ];
     expect(
       resumeItems(scoped, sessions, 'p' as ProjectId, 'current' as ConversationId, now).map((item) => [
@@ -202,6 +208,49 @@ describe('resumeItems', () => {
       ['From the terminal', 'Yesterday 20:30 · Claude Code session'],
       ['about older', '3 Dec 09:30'],
     ]);
+  });
+
+  it('adds the conversations and Claude sessions of the worktrees, present or deleted, with their name', () => {
+    const now = new Date(2026, 11, 6, 18, 0).getTime();
+    const at = (hour: number): number => new Date(2026, 11, 6, hour, 30).getTime();
+    const [main] = state.projects;
+    if (main === undefined) {
+      throw new Error('missing project');
+    }
+    const worktree = (id: string, name: string, parentId: string) => ({
+      ...main,
+      id: id as ProjectId,
+      name,
+      rootPath: `/trees/${name}`,
+      worktree: { parentId: parentId as ProjectId, note: '', preserveBranch: false, createdAt: 1 },
+    });
+    const scoped: WorkspaceState = {
+      ...state,
+      projects: [...state.projects, worktree('w', 'krill', 'p'), worktree('x', 'prawn', 'q')],
+      conversations: [
+        conversation('main', at(9)),
+        conversation('inWorktree', at(10), { projectId: 'w' as ProjectId }),
+        conversation('otherWorktree', at(11), { projectId: 'x' as ProjectId }),
+      ],
+    };
+    const sessions = [
+      { projectId: 'w' as ProjectId, sessionId: 's1', title: 'Live', lastActiveAt: at(12), worktree: null },
+      { projectId: 'p' as ProjectId, sessionId: 's2', title: 'Deleted', lastActiveAt: at(13), worktree: 'capelin' },
+    ];
+    expect(resumeItems(scoped, sessions, 'p' as ProjectId, null, now).map((item) => [item.label, item.detail])).toEqual(
+      [
+        ['Deleted', '13:30 · capelin · Claude Code session'],
+        ['Live', '12:30 · krill · Claude Code session'],
+        ['about inWorktree', '10:30 · krill'],
+        ['about main', '09:30'],
+      ],
+    );
+    expect(resumeItems(scoped, sessions, 'w' as ProjectId, null, now).map((item) => [item.label, item.detail])).toEqual(
+      [
+        ['Live', '12:30 · Claude Code session'],
+        ['about inWorktree', '10:30'],
+      ],
+    );
   });
 
   it('dates older years in full', () => {

@@ -56,7 +56,9 @@ onMounted(() => {
 const choose = (id: string): void => {
   ui.close();
   const session = external.value.find((candidate) => externalSessionKey(candidate) === id);
-  const paneId = resumeTarget.value === null ? null : resumeIn;
+  const conversation = core.workspace.value?.conversations.find((candidate) => candidate.id === id);
+  const projectId = session?.projectId ?? conversation?.projectId;
+  const paneId = resumeTarget.value?.projectId === projectId ? resumeIn : null;
   const request =
     session !== undefined
       ? core.request('conversation.import', {

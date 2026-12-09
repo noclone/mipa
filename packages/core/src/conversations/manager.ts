@@ -1,4 +1,5 @@
 import { availableParallelism } from 'node:os';
+import path from 'node:path';
 import {
   agentOfProject,
   type ClaudeUsage,
@@ -19,6 +20,7 @@ import {
   type PaneId,
   type PermissionAnswer,
   type PermissionMode,
+  type Project,
   type ProjectId,
   permissionModeOfProject,
   type Question,
@@ -154,6 +156,7 @@ export interface ConversationManagerOptions {
   beforePrompt?(conversationId: ConversationId, text: string): Promise<void> | null;
   readonly remoteControl?: RemoteControlHub;
   readonly queue?: QueuedMessageStore;
+  worktreesFolder?(projectId: ProjectId): Promise<string | null>;
 }
 
 const START_WAIT_MS = 60_000;
@@ -926,12 +929,28 @@ export class ConversationManager implements ConversationService {
     const known = new Set(conversations.map((conversation) => conversation.providerSessionId));
     const lists = await Promise.all(
       projects.map(async (project) =>
-        (await this.#options.provider.listSessions(project.rootPath))
+        (await this.#externalSessionsOf(project))
           .filter((session) => !known.has(session.sessionId))
           .map((session) => ({ projectId: project.id, ...session })),
       ),
     );
     return lists.flat().sort((left, right) => right.lastActiveAt - left.lastActiveAt);
+  }
+
+  async #externalSessionsOf(project: Project): Promise<Omit<ExternalSession, 'projectId'>[]> {
+    const own = (await this.#options.provider.listSessions(project.rootPath)).map((session) => ({
+      ...session,
+      worktree: null,
+    }));
+    const folder = project.worktree === null ? ((await this.#options.worktreesFolder?.(project.id)) ?? null) : null;
+    if (folder === null) {
+      return own;
+    }
+    const present = new Set(this.#workspace.state.projects.map((candidate) => candidate.rootPath));
+    const left = (await this.#options.provider.listSessionsIn(folder))
+      .filter((session) => !present.has(session.directory))
+      .map(({ directory, ...session }) => ({ ...session, worktree: path.basename(directory) }));
+    return [...own, ...left];
   }
 
   async fork(
@@ -1016,9 +1035,7 @@ export class ConversationManager implements ConversationService {
     paneId?: PaneId,
   ): Promise<{ conversationId: ConversationId; paneId: PaneId }> {
     const project = requireProject(this.#workspace.state, projectId);
-    const info = (await this.#options.provider.listSessions(project.rootPath)).find(
-      (session) => session.sessionId === sessionId,
-    );
+    const info = (await this.#externalSessionsOf(project)).find((session) => session.sessionId === sessionId);
     if (info === undefined) {
       throw new CommandError('not_found', `no Claude session ${sessionId} in ${project.rootPath}`);
     }

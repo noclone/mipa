@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { open, readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
@@ -210,6 +210,45 @@ const canonical = (directory: string): string => {
 
 export const projectSessionsDirectory = (configDir: string, directory: string): string =>
   path.join(configDir, 'projects', projectDirectoryName(canonical(directory)));
+
+const HEAD_BYTES = 64 * 1024;
+
+const headOf = async (file: string): Promise<string> => {
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(HEAD_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
+    return buffer.toString('utf8', 0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+};
+
+const sessionCwd = async (directory: string): Promise<string | null> => {
+  for (const name of (await entriesOf(directory)).filter((entry) => entry.endsWith('.jsonl'))) {
+    const found = parseLines(await headOf(path.join(directory, name))).find(
+      (entry): entry is { cwd: string } => isRecord(entry) && typeof entry.cwd === 'string',
+    );
+    if (found !== undefined) {
+      return found.cwd;
+    }
+  }
+  return null;
+};
+
+export const sessionDirectoriesIn = async (configDir: string, folder: string): Promise<string[]> => {
+  const root = canonical(folder);
+  const prefix = `${projectDirectoryName(root)}-`;
+  const projects = path.join(configDir, 'projects');
+  const found = new Set<string>();
+  for (const name of (await entriesOf(projects)).filter((entry) => entry.startsWith(prefix))) {
+    const cwd = await sessionCwd(path.join(projects, name));
+    if (cwd !== null && path.dirname(cwd) === root) {
+      found.add(cwd);
+    }
+  }
+  return [...found].sort();
+};
 
 export type SessionPlacement = 'present' | 'copied' | 'missing';
 

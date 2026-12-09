@@ -38,6 +38,10 @@ export interface ProviderSessionInfo {
   readonly lastActiveAt: number;
 }
 
+export interface FolderSessionInfo extends ProviderSessionInfo {
+  readonly directory: string;
+}
+
 export type TurnOutcome =
   | { readonly kind: 'completed' }
   | { readonly kind: 'interrupted' }
@@ -147,4 +151,5 @@ export interface AgentProvider {
   forkPoint(sessionId: string, messageId: string): Promise<string | null>;
   latestForkPoint(sessionId: string): Promise<string | null>;
   listSessions(directory: string): Promise<ProviderSessionInfo[]>;
+  listSessionsIn(folder: string): Promise<FolderSessionInfo[]>;
 }

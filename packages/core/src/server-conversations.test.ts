@@ -290,7 +290,7 @@ describe('conversation methods over the socket', () => {
     provider.listSessions = async () => [{ sessionId: 's1', title: 'Outside', lastActiveAt: 5 }];
     const client = await connect();
     expect(await client.request('conversation.listExternal', {})).toEqual({
-      sessions: [{ projectId, sessionId: 's1', title: 'Outside', lastActiveAt: 5 }],
+      sessions: [{ projectId, sessionId: 's1', title: 'Outside', lastActiveAt: 5, worktree: null }],
     });
     const { conversationId } = await client.request('conversation.import', {
       projectId: projectId as never,

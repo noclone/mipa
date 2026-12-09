@@ -11,6 +11,7 @@ import {
   projectSessionsDirectory,
   readSubagentTranscripts,
   readTaskNotifications,
+  sessionDirectoriesIn,
 } from './claude-files';
 
 let configDir: string;
@@ -233,5 +234,30 @@ describe('placeSessionIn', () => {
     expect(await readFile(path.join(placed, 'session-1.jsonl'), 'utf8')).toBe('continued\n');
     expect(placeSessionIn(configDir, 'session-1', scratch)).toBe('present');
     expect(placeSessionIn(configDir, 'unknown', target)).toBe('missing');
+  });
+});
+
+describe('sessionDirectoriesIn', () => {
+  it('finds the working directories of the sessions kept for the folders right inside a folder', async () => {
+    const folder = path.join(configDir, 'trees', 'app');
+    const write = async (directory: string, entries: unknown[]): Promise<void> => {
+      const sessions = projectSessionsDirectory(configDir, directory);
+      await mkdir(sessions, { recursive: true });
+      await writeFile(path.join(sessions, 'session.jsonl'), lines(entries));
+    };
+    await write(path.join(folder, 'krill'), [{ type: 'mode' }, { type: 'user', cwd: path.join(folder, 'krill') }]);
+    await write(path.join(folder, 'capelin'), [{ type: 'user', cwd: path.join(folder, 'capelin') }]);
+    await write(path.join(folder, 'capelin', 'docs'), [{ type: 'user', cwd: path.join(folder, 'capelin', 'docs') }]);
+    await write(`${folder}-history`, [{ type: 'user', cwd: `${folder}-history` }]);
+    await write(path.join(`${folder}-history`, 'prawn'), [
+      { type: 'user', cwd: path.join(`${folder}-history`, 'prawn') },
+    ]);
+    await write(path.join(folder, 'empty'), [{ type: 'mode' }]);
+
+    expect(await sessionDirectoriesIn(configDir, folder)).toEqual([
+      path.join(folder, 'capelin'),
+      path.join(folder, 'krill'),
+    ]);
+    expect(await sessionDirectoriesIn(configDir, path.join(configDir, 'nowhere'))).toEqual([]);
   });
 });

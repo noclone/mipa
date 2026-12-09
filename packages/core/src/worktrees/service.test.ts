@@ -153,6 +153,16 @@ describe('creating a worktree', () => {
     expect(service.creations).toEqual([]);
   });
 
+  it('tells the folder of the worktrees of a repository, when they are nested', async () => {
+    expect(await service.worktreesFolder(parentId)).toBe(path.join(home, 'mipa', 'workspaces', 'app'));
+    const { projectId } = await create();
+    expect(await service.worktreesFolder(projectId)).toBeNull();
+    await workspace.execute('settings.update', {
+      settings: { ...workspace.state.settings, workspaces: { ...workspace.state.settings.workspaces, nest: false } },
+    });
+    expect(await service.worktreesFolder(parentId)).toBeNull();
+  });
+
   it('skips taken folders and branches, and prefixes branches with the git username', async () => {
     await git(repo, 'config', 'user.username', 'ada');
     await git(repo, 'branch', 'ada/abalone');

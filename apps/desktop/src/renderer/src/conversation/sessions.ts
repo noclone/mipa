@@ -68,7 +68,9 @@ export const externalSessionItems = (state: WorkspaceState, sessions: readonly E
     .map((session) => ({
       id: externalSessionKey(session),
       label: session.title.trim() === '' ? session.sessionId : session.title,
-      detail: `${projectNames.get(session.projectId)} · Claude Code session`,
+      detail: [projectNames.get(session.projectId), session.worktree, 'Claude Code session']
+        .filter((part) => part !== null)
+        .join(' · '),
     }));
 };
 
@@ -105,21 +107,29 @@ export const resumeItems = (
   now: number,
 ): PickerItem[] => {
   const known = new Set(state.conversations.map((conversation) => conversation.providerSessionId));
+  const worktreeNames = new Map(
+    state.projects
+      .filter((project) => project.worktree?.parentId === projectId)
+      .map((project) => [project.id, project.name]),
+  );
+  const inScope = (id: ProjectId): boolean => id === projectId || worktreeNames.has(id);
   const entries = [
     ...state.conversations
-      .filter((conversation) => conversation.projectId === projectId && conversation.id !== current)
+      .filter((conversation) => inScope(conversation.projectId) && conversation.id !== current)
       .map((conversation) => ({
         id: conversation.id as string,
         label: conversationTitle(conversation),
         at: conversation.lastActiveAt,
+        worktree: worktreeNames.get(conversation.projectId) ?? null,
         source: null,
       })),
     ...external
-      .filter((session) => session.projectId === projectId && !known.has(session.sessionId))
+      .filter((session) => inScope(session.projectId) && !known.has(session.sessionId))
       .map((session) => ({
         id: externalSessionKey(session),
         label: session.title.trim() === '' ? session.sessionId : session.title,
         at: session.lastActiveAt,
+        worktree: session.worktree ?? worktreeNames.get(session.projectId) ?? null,
         source: 'Claude Code session',
       })),
   ];
@@ -128,8 +138,9 @@ export const resumeItems = (
     .map((entry) => ({
       id: entry.id,
       label: entry.label,
-      detail:
-        entry.source === null ? lastMessageTime(entry.at, now) : `${lastMessageTime(entry.at, now)} · ${entry.source}`,
+      detail: [lastMessageTime(entry.at, now), entry.worktree, entry.source]
+        .filter((part) => part !== null)
+        .join(' · '),
     }));
 };
 

@@ -200,6 +200,18 @@ export class WorktreeService {
     };
   }
 
+  async worktreesFolder(projectId: ProjectId): Promise<string | null> {
+    const project = requireProject(this.#workspace.state, projectId);
+    const settings = this.#workspace.state.settings.workspaces;
+    if (project.worktree !== null || !settings.nest) {
+      return null;
+    }
+    const main = await mainWorktreePath(project.rootPath).catch(() => null);
+    return main === null
+      ? null
+      : path.join(this.#workspaceDirectory(settings.directory, project.rootPath), path.basename(main));
+  }
+
   async create(
     request: CreateWorktreeRequest,
     options: CreateOptions = { background: false },

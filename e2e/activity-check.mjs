@@ -56,6 +56,7 @@ fs.writeFileSync(
 const openedUrls = () =>
   fs.existsSync(openedUrlsFile) ? fs.readFileSync(openedUrlsFile, 'utf8').split('\n').filter(Boolean) : [];
 
+const resumeClaudeDir = path.join(path.dirname(otherDir), 'claude');
 app = spawn(electron, [appDir, '--remote-debugging-port=0', `--user-data-dir=${userData}`], {
   env: {
     ...baseEnv,
@@ -63,6 +64,7 @@ app = spawn(electron, [appDir, '--remote-debugging-port=0', `--user-data-dir=${u
     XDG_RUNTIME_DIR: runtimeBase,
     XDG_STATE_HOME: stateBase,
     XDG_CONFIG_HOME: configHome,
+    ...(phase === 'resume' ? { CLAUDE_CONFIG_DIR: resumeClaudeDir } : {}),
     WAYLAND_DISPLAY: compositorSocket,
     DISPLAY: xDisplay,
   },
@@ -1823,7 +1825,60 @@ try {
     await waitFor('reminder card dismissed', `document.querySelector('.reminder') === null`, 5000);
     await shot('r2-dismissed');
   } else if (phase === 'resume') {
+    const run = (command) => execSync(command, { cwd: projectDir, stdio: 'pipe' }).toString();
+    run('git init -q -b main');
+    run('git config user.name Ada && git config user.email ada@example.com');
+    fs.writeFileSync(path.join(projectDir, 'a.txt'), 'a\n');
+    run('git add -A && git commit -q -m "Initial commit"');
+    const workspacesDir = path.join(path.dirname(otherDir), 'workspaces');
+    const deletedDir = path.join(workspacesDir, path.basename(projectDir), 'capelin');
+    const sessionsDir = path.join(resumeClaudeDir, 'projects', deletedDir.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const deletedSession = '0b6c1f4e-2a7d-4c1e-9f3a-5d8e7b6a4c21';
+    const sessionAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    fs.writeFileSync(
+      path.join(sessionsDir, `${deletedSession}.jsonl`),
+      `${[
+        {
+          type: 'user',
+          message: { role: 'user', content: 'Work done in a deleted worktree' },
+          uuid: 'a1f0c7e2-6b1d-4c3a-8e9f-0d2b4a6c8e10',
+          parentUuid: null,
+          sessionId: deletedSession,
+          cwd: deletedDir,
+          timestamp: sessionAt,
+          entrypoint: 'sdk-ts',
+          isSidechain: false,
+          userType: 'external',
+        },
+        {
+          type: 'assistant',
+          message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] },
+          uuid: 'b2e1d8f3-7c2e-4d4b-9fa0-1e3c5b7d9f21',
+          parentUuid: 'a1f0c7e2-6b1d-4c3a-8e9f-0d2b4a6c8e10',
+          sessionId: deletedSession,
+          cwd: deletedDir,
+          timestamp: sessionAt,
+          isSidechain: false,
+          userType: 'external',
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n')}\n`,
+    );
     const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'here' });
+    const settings = (await freshState()).settings;
+    await core.call('settings.update', {
+      settings: { ...settings, workspaces: { ...settings.workspaces, directory: workspacesDir } },
+    });
+    const worktree = await core.call('worktree.create', {
+      parentId: projectId,
+      name: 'krill',
+      base: null,
+      branch: { kind: 'new', name: null },
+      note: '',
+      runSetup: false,
+    });
     const other = await core.call('project.add', { rootPath: otherDir, name: 'elsewhere' });
     await core.call('project.activate', { projectId });
     await sleep(800);
@@ -1831,6 +1886,9 @@ try {
       const opened = (await freshState()).projects.find((p) => p.id === id);
       return panesOf(activeTabOf(opened).root)[0].id;
     };
+    const worktreePane = await paneOf(worktree.projectId);
+    const inWorktree = await core.call('pane.openConversation', { paneId: worktreePane, conversationId: null });
+    await core.call('conversation.rename', { conversationId: inWorktree.conversationId, name: 'In the worktree' });
     const otherPane = await paneOf(other.projectId);
     const elsewhere = await core.call('pane.openConversation', { paneId: otherPane, conversationId: null });
     await core.call('conversation.rename', { conversationId: elsewhere.conversationId, name: 'In another project' });
@@ -1861,8 +1919,14 @@ try {
     );
     console.log('INFO rows', JSON.stringify(rows));
     check(
-      'only this project, most recent first, without the current chat',
-      rows.length === 2 && rows[0].startsWith('Newer chat') && rows[1].startsWith('Older chat'),
+      'this project and its worktrees, most recent first, without the current chat',
+      rows.length === 4 &&
+        rows[0].startsWith('Newer chat') &&
+        rows[1].startsWith('Older chat') &&
+        rows[2].startsWith('In the worktree') &&
+        rows[2].includes('krill') &&
+        rows[3].startsWith('Work done in a deleted worktree') &&
+        rows[3].includes('capelin · Claude Code session'),
       JSON.stringify(rows),
     );
     check(
@@ -1882,6 +1946,51 @@ try {
     );
     check('no tab was added', after.tabs.length === tabsBefore, `${tabsBefore} -> ${after.tabs.length}`);
     await shot('s2-resumed-in-place');
+
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('/resume deleted');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor(
+      'resume list filtered on the deleted worktree session',
+      `[...document.querySelectorAll('[role=option]')].length === 1 && document.querySelector('[role=option]').innerText.includes('capelin')`,
+      8000,
+    );
+    await shot('s3-deleted-worktree-session');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(800);
+    const imported = await freshState();
+    const importedConversation = imported.conversations.find((c) => c.providerSessionId === deletedSession);
+    const importedPane = panesOf(activeTabOf(imported.projects.find((p) => p.id === projectId)).root)[0].content;
+    check(
+      'the deleted worktree session opens in place, in this project',
+      importedConversation?.projectId === projectId &&
+        importedConversation?.cwd === projectDir &&
+        importedPane.conversationId === importedConversation?.id,
+      JSON.stringify({ importedConversation, importedPane }),
+    );
+    await waitFor('its history is shown', `document.body.innerText.includes('Work done in a deleted worktree')`, 15000);
+    await shot('s4-deleted-worktree-history');
+
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('/resume in the worktree');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor(
+      'resume list filtered on the worktree conversation',
+      `[...document.querySelectorAll('[role=option]')].some((r) => r.innerText.includes('In the worktree'))`,
+      8000,
+    );
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(800);
+    const switched = await freshState();
+    check(
+      'a worktree conversation opens in its worktree',
+      switched.activeProjectId === worktree.projectId &&
+        panesOf(activeTabOf(switched.projects.find((p) => p.id === worktree.projectId)).root).some(
+          (pane) => pane.content.conversationId === inWorktree.conversationId,
+        ),
+      JSON.stringify(switched.activeProjectId),
+    );
+    await shot('s5-worktree-conversation-opened');
   } else if (phase === 'palette') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });

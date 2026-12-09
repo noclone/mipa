@@ -23,6 +23,7 @@ import {
   placeSessionIn,
   readSubagentTranscripts,
   readTaskNotifications,
+  sessionDirectoriesIn,
 } from './claude-files';
 import { buildHistory, ForkPointMissingError, type SubagentTranscript } from './claude-history';
 import { ClaudeTranscript } from './claude-transcript';
@@ -30,6 +31,7 @@ import { promptContent } from './prompt-content';
 import type {
   AgentProvider,
   FileRewind,
+  FolderSessionInfo,
   Prompt,
   PromptDelivery,
   ProviderHistory,
@@ -54,22 +56,33 @@ export interface ClaudeProviderOptions {
 
 export interface TranscriptFiles {
   sessions(directory: string): Promise<ProviderSessionInfo[]>;
+  sessionsIn(folder: string): Promise<FolderSessionInfo[]>;
   messages(sessionId: string): Promise<unknown[]>;
   subagents(sessionId: string): Promise<SubagentTranscript[]>;
   notifications(sessionId: string): Promise<TaskNotification[]>;
 }
 
+const sessionsOf = async (directory: string, includeProgrammatic: boolean): Promise<FolderSessionInfo[]> =>
+  (await listSessions({ dir: directory, includeWorktrees: false, includeProgrammatic }))
+    .filter((session) => session.archived !== true)
+    .map((session) => ({
+      sessionId: session.sessionId,
+      title: session.summary,
+      lastActiveAt: session.lastModified,
+      directory,
+    }));
+
 const sdkTranscriptFiles = (configDir: string): TranscriptFiles => {
   const store = fullHistoryStore(configDir);
   return {
     sessions: async (directory) =>
-      (await listSessions({ dir: directory, includeWorktrees: false, includeProgrammatic: false }))
-        .filter((session) => session.archived !== true)
-        .map((session) => ({
-          sessionId: session.sessionId,
-          title: session.summary,
-          lastActiveAt: session.lastModified,
-        })),
+      (await sessionsOf(directory, false)).map(({ directory: _directory, ...session }) => session),
+    sessionsIn: async (folder) =>
+      (
+        await Promise.all(
+          (await sessionDirectoriesIn(configDir, folder)).map((directory) => sessionsOf(directory, true)),
+        )
+      ).flat(),
     messages: (sessionId) => getSessionMessages(sessionId, { sessionStore: store }),
     subagents: (sessionId) => readSubagentTranscripts(configDir, sessionId),
     notifications: (sessionId) => readTaskNotifications(configDir, sessionId),
@@ -550,6 +563,10 @@ export class ClaudeProvider implements AgentProvider {
 
   listSessions(directory: string): Promise<ProviderSessionInfo[]> {
     return this.#transcripts.sessions(directory);
+  }
+
+  listSessionsIn(folder: string): Promise<FolderSessionInfo[]> {
+    return this.#transcripts.sessionsIn(folder);
   }
 
   async history(sessionId: string, upTo: string | null): Promise<ProviderHistory> {

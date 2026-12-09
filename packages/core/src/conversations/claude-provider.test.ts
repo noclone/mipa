@@ -1021,6 +1021,7 @@ describe('ClaudeProvider', () => {
       newId: () => 'gen',
       transcripts: {
         sessions: async () => [],
+        sessionsIn: async () => [],
         messages: async (sessionId) => {
           requested.push(['messages', sessionId]);
           return messages;
@@ -1130,6 +1131,9 @@ describe('ClaudeProvider', () => {
       newId: () => 'gen',
       transcripts: {
         sessions: async (directory) => [{ sessionId: directory, title: 'Title', lastActiveAt: 1 }],
+        sessionsIn: async (folder) => [
+          { sessionId: 'gone', title: 'Gone', lastActiveAt: 2, directory: `${folder}/krill` },
+        ],
         messages: async () => [],
         subagents: async () => [],
         notifications: async () => [],
@@ -1137,6 +1141,9 @@ describe('ClaudeProvider', () => {
     });
     expect(await provider.listSessions('/work/app')).toEqual([
       { sessionId: '/work/app', title: 'Title', lastActiveAt: 1 },
+    ]);
+    expect(await provider.listSessionsIn('/work/trees/app')).toEqual([
+      { sessionId: 'gone', title: 'Gone', lastActiveAt: 2, directory: '/work/trees/app/krill' },
     ]);
   });
 });

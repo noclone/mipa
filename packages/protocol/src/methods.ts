@@ -98,6 +98,7 @@ export const ExternalSession = z.object({
   sessionId: z.string().min(1),
   title: z.string(),
   lastActiveAt: z.number().int().nonnegative(),
+  worktree: z.string().min(1).nullable(),
 });
 export type ExternalSession = z.infer<typeof ExternalSession>;
 

@@ -4,17 +4,21 @@ import {
   type ConversationStatus,
   type ConversationUpdate,
   DEFAULT_GROUP_AGENT,
+  DEFAULT_TODO_SETTINGS,
+  DEFAULT_WORKTREE_SETTINGS,
   emptyWorkspace,
   type PaneId,
   type PermissionAnswer,
   type ProjectId,
+  ProjectId as ProjectIdSchema,
   type QuestionAnswer,
 } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
 import { CommandError } from '../errors';
+import { newTab } from '../tabs';
 import { Workspace } from '../workspace';
 import { FakeProvider } from './fake-provider';
-import { ConversationManager, SUMMARY_LENGTH, summaryOf } from './manager';
+import { ConversationManager, type ConversationManagerOptions, SUMMARY_LENGTH, summaryOf } from './manager';
 import type { PermissionRequest, Prompt, QuestionRequest } from './provider';
 import { NO_TOKENS } from './token-meter';
 
@@ -62,7 +66,7 @@ const questionRequest = (requestId: string): QuestionRequest => ({
   ],
 });
 
-const setup = async () => {
+const setup = async (options: Pick<ConversationManagerOptions, 'worktreesFolder'> = {}) => {
   let counter = 0;
   let clock = 1000;
   const newId = (): string => `id-${++counter}`;
@@ -79,6 +83,7 @@ const setup = async () => {
     tools: (conversationId) => [
       { name: `tool-of-${conversationId}`, description: '', input: {}, readOnly: true, run: async () => '' },
     ],
+    ...options,
   });
   manager.start();
   const statuses: [ConversationId, ConversationStatus | null][] = [];
@@ -939,9 +944,55 @@ describe('ConversationManager', () => {
           ? [{ sessionId: 's2', title: 'Write docs', lastActiveAt: 20 }]
           : [];
     expect(await manager.listExternal()).toEqual([
-      { projectId: otherId, sessionId: 's2', title: 'Write docs', lastActiveAt: 20 },
-      { projectId, sessionId: 's1', title: 'Fix the build', lastActiveAt: 10 },
+      { projectId: otherId, sessionId: 's2', title: 'Write docs', lastActiveAt: 20, worktree: null },
+      { projectId, sessionId: 's1', title: 'Fix the build', lastActiveAt: 10, worktree: null },
     ]);
+  });
+
+  it('lists the Claude sessions of the deleted worktrees of a project under that project', async () => {
+    const { manager, provider, workspace, projectId } = await setup({
+      worktreesFolder: async (id) => (id === projectId ? '/trees/app' : null),
+    });
+    const worktreeId = ProjectIdSchema.parse('wt-live');
+    const tab = newTab({ newId: () => 'wt-node' }, null);
+    await workspace.update(() => [
+      {
+        type: 'project.worktreeAdded',
+        project: {
+          id: worktreeId,
+          name: 'Krill',
+          rootPath: '/trees/app/krill',
+          tabs: [tab],
+          activeTabId: tab.id,
+          baseRef: null,
+          worktree: { parentId: projectId, note: '', preserveBranch: false, createdAt: 1 },
+          worktreeSettings: DEFAULT_WORKTREE_SETTINGS,
+          todos: [],
+          todoSettings: DEFAULT_TODO_SETTINGS,
+        },
+      },
+    ]);
+    const folders: string[] = [];
+    provider.listSessionsIn = async (folder) => {
+      folders.push(folder);
+      return [
+        { sessionId: 'gone', title: 'Old work', lastActiveAt: 30, directory: '/trees/app/capelin' },
+        { sessionId: 'live', title: 'Current work', lastActiveAt: 40, directory: '/trees/app/krill' },
+      ];
+    };
+    provider.listSessions = async (directory) =>
+      directory === '/trees/app/krill' ? [{ sessionId: 'live', title: 'Current work', lastActiveAt: 40 }] : [];
+    expect(await manager.listExternal()).toEqual([
+      { projectId: worktreeId, sessionId: 'live', title: 'Current work', lastActiveAt: 40, worktree: null },
+      { projectId, sessionId: 'gone', title: 'Old work', lastActiveAt: 30, worktree: 'capelin' },
+    ]);
+    expect(folders).toEqual(['/trees/app']);
+    const { conversationId } = await manager.importSession(projectId, 'gone');
+    expect(workspace.state.conversations.find((candidate) => candidate.id === conversationId)).toMatchObject({
+      projectId,
+      cwd: '/work/app',
+      providerSessionId: 'gone',
+    });
   });
 
   it('imports a Claude session as a conversation and shows it, once', async () => {

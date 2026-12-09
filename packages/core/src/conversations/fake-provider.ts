@@ -34,6 +34,7 @@ export class FakeProvider implements AgentProvider {
   latestForkPoint: AgentProvider['latestForkPoint'] = async () => null;
   mcp: McpServer[] = [];
   listSessions: AgentProvider['listSessions'] = async () => [];
+  listSessionsIn: AgentProvider['listSessionsIn'] = async () => [];
   fileRewind: FileRewind = FILES_REWOUND;
 
   open(options: ProviderSessionOptions, listener: ProviderListener): ProviderSession {
