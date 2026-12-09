@@ -33,6 +33,9 @@ const time = computed(() => (endedAt.value === null ? null : formatTime(endedAt.
 const fullTime = computed(() => (endedAt.value === null ? undefined : formatFullTime(endedAt.value)));
 const isoTime = computed(() => (endedAt.value === null ? undefined : new Date(endedAt.value).toISOString()));
 const tokens = computed(() => formatTokens(totalTokens(props.block.turn.tokens)));
+const answerText = computed(() =>
+  props.block.answer.length === 0 ? null : props.block.answer.map((item) => item.text).join('\n\n'),
+);
 const tokensTitle = computed(() => tokensDetail(props.block.turn.tokens));
 
 type ToolItem = Extract<ConversationItem, { kind: 'tool' }>;
@@ -73,9 +76,10 @@ watch(
       :threads="threads"
     />
     <ConversationItemView
-      v-if="block.answer !== null"
+      v-for="item in block.answer"
+      :key="item.id"
       :conversation-id="conversationId"
-      :item="block.answer"
+      :item="item"
       :cwd="cwd"
       :threads="threads"
     />
@@ -87,8 +91,8 @@ watch(
       :cwd="cwd"
       :threads="threads"
     />
-    <div class="footer" :class="{ 'with-copy': block.answer !== null }">
-      <CopyButton v-if="block.answer !== null" :text="block.answer.text" label="Copy the answer" />
+    <div class="footer" :class="{ 'with-copy': answerText !== null }">
+      <CopyButton v-if="answerText !== null" :text="answerText" label="Copy the answer" />
       <time v-if="time !== null" :datetime="isoTime" :title="fullTime">{{ time }}</time>
       <span v-if="time !== null" class="separator" aria-hidden="true">·</span>
       <span :title="tokensTitle">{{ tokens }}</span>

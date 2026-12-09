@@ -1052,9 +1052,18 @@ try {
     await core.call('conversation.setPermissionMode', { conversationId, mode: 'bypassPermissions' });
     await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
     await sendPrompt(
-      `Copy the text ${MARKER} to my clipboard by running exactly this shell command with the Bash tool: printf '%s' '${MARKER}' | xclip -selection clipboard. Then reply with exactly COPIED.`,
+      `First write exactly the line PLANNED-${MARKER}. Then copy the text ${MARKER} to my clipboard by running exactly this shell command with the Bash tool: printf '%s' '${MARKER}' | xclip -selection clipboard. Then reply with exactly COPIED.`,
     );
     await waitIdle('copy turn done');
+    const visible = await evaluate(
+      `[...document.querySelectorAll('.turn')].at(-1)?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`,
+    );
+    console.log('INFO visible turn', JSON.stringify(visible));
+    check(
+      'the text written before the copy stays in view with the answer',
+      visible.includes(`PLANNED-${MARKER}`) && visible.includes('COPIED'),
+      JSON.stringify(visible),
+    );
     const rows = await evaluate(
       `[...document.querySelectorAll('.clipboard-row')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
     );

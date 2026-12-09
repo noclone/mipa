@@ -20,7 +20,7 @@ export type ChatBlock =
       readonly turn: TurnItem;
       readonly details: readonly ConversationItem[];
       readonly background: readonly ToolItem[];
-      readonly answer: AssistantItem | null;
+      readonly answer: readonly AssistantItem[];
       readonly notices: readonly NoticeItem[];
     }
   | {
@@ -31,12 +31,46 @@ export type ChatBlock =
     }
   | { readonly kind: 'new'; readonly id: 'new' };
 
+const CLIPBOARD_COMMAND = /(?:^|[|;&(`]|\$\()\s*(xclip|wl-copy|pbcopy)\b([^|;&)`]*)/g;
+
+const copiesToClipboard = (item: ConversationItem): boolean => {
+  if (item.kind !== 'tool' || item.name !== 'Bash' || item.background !== null) {
+    return false;
+  }
+  const command = (item.input as { command?: unknown } | null)?.command;
+  if (typeof command !== 'string') {
+    return false;
+  }
+  return [...command.matchAll(CLIPBOARD_COMMAND)].some(
+    ([, name, args = '']) => name !== 'xclip' || (/(?:^|\s)-sel\w*\s+c/.test(args) && !/(?:^|\s)-o/.test(args)),
+  );
+};
+
+const answerOf = (items: readonly ConversationItem[]): AssistantItem[] => {
+  const answer: AssistantItem[] = [];
+  let bridged = true;
+  for (const item of items.toReversed()) {
+    if (item.kind === 'assistant') {
+      if (!bridged) {
+        break;
+      }
+      answer.unshift(item);
+      bridged = false;
+    } else if (copiesToClipboard(item)) {
+      bridged = true;
+    } else if (item.kind !== 'thinking' || answer.length === 0) {
+      break;
+    }
+  }
+  return answer;
+};
+
 const finishedTurn = (turn: TurnItem, items: readonly ConversationItem[]): ChatBlock => {
   const notices = items.filter(staysInView);
   const rest = items.filter((item) => !staysInView(item));
-  const last = rest.at(-1);
-  const answer = last?.kind === 'assistant' ? last : null;
-  const details = answer === null ? rest : rest.slice(0, -1);
+  const answer = answerOf(rest);
+  const shown = new Set(answer.map((item) => item.id));
+  const details = rest.filter((item) => !shown.has(item.id));
   return {
     kind: 'turn',
     id: turn.id,

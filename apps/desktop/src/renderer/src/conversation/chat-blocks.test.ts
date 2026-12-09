@@ -15,6 +15,9 @@ const tool = (id: string): ConversationItem => ({
   images: [],
   background: null,
 });
+const ran = (id: string, command: string): ConversationItem =>
+  ({ ...tool(id), input: { command } }) as ConversationItem;
+const thought = (id: string): ConversationItem => ({ kind: 'thinking', id, parentToolUseId: null, text: id });
 const inBackground = (id: string, status: 'running' | 'completed'): ConversationItem => ({
   kind: 'tool',
   id,
@@ -53,7 +56,7 @@ const shape = (items: ConversationItem[], newFrom: number | null = null, working
   blocksOf(items, newFrom, working).map((block) => {
     switch (block.kind) {
       case 'turn':
-        return `turn(${block.details.map((item) => item.id).join(',')}|${block.answer?.id ?? '-'}|${block.notices.map((item) => item.id).join(',')}${block.background.length === 0 ? '' : `|bg:${block.background.map((item) => item.id).join(',')}`})`;
+        return `turn(${block.details.map((item) => item.id).join(',')}|${block.answer.length === 0 ? '-' : block.answer.map((item) => item.id).join(',')}|${block.notices.map((item) => item.id).join(',')}${block.background.length === 0 ? '' : `|bg:${block.background.map((item) => item.id).join(',')}`})`;
       case 'running':
         return `running(${block.items.map((item) => item.id).join(',')})`;
       case 'new':
@@ -81,6 +84,35 @@ describe('chatBlocks', () => {
       'u1',
       'turn(t1,a1,t2|a2|n1)',
     ]);
+  });
+
+  it('keeps in view the answer written before the agent copied something to the clipboard', () => {
+    const copy = ran('t2', 'printf \'%s\' "$cmd" | xclip -selection clipboard');
+    expect(shape([user('u1'), tool('t1'), said('a1'), copy, said('a2'), turn('turn1')])).toEqual([
+      'u1',
+      'turn(t1,t2|a1,a2|)',
+    ]);
+    expect(shape([user('u1'), tool('t1'), said('a1'), copy, thought('h1'), said('a2'), turn('turn1')])).toEqual([
+      'u1',
+      'turn(t1,t2,h1|a1,a2|)',
+    ]);
+    expect(shape([user('u1'), tool('t1'), said('a1'), copy, turn('turn1')])).toEqual(['u1', 'turn(t1,t2|a1|)']);
+    expect(shape([user('u1'), said('a1'), thought('h1'), said('a2'), turn('turn1')])).toEqual([
+      'u1',
+      'turn(a1,h1|a2|)',
+    ]);
+  });
+
+  it('tells a clipboard copy from other commands', () => {
+    const answerAfter = (command: string) =>
+      shape([user('u1'), said('a1'), ran('t1', command), said('a2'), turn('turn1')])[1];
+    expect(answerAfter('echo hi | wl-copy')).toBe('turn(t1|a1,a2|)');
+    expect(answerAfter('pbcopy < notes.txt')).toBe('turn(t1|a1,a2|)');
+    expect(answerAfter('cat <<EOF | xclip -sel c\nhi\nEOF')).toBe('turn(t1|a1,a2|)');
+    expect(answerAfter('xclip -selection clipboard -o')).toBe('turn(a1,t1|a2|)');
+    expect(answerAfter('echo hi | xclip')).toBe('turn(a1,t1|a2|)');
+    expect(answerAfter('npm test')).toBe('turn(a1,t1|a2|)');
+    expect(answerAfter('grep -rn xclip src')).toBe('turn(a1,t1|a2|)');
   });
 
   it('folds everything when a turn did not end on an answer', () => {
