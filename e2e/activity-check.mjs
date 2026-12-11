@@ -2496,7 +2496,7 @@ try {
     await sleep(300);
     check('the group is collapsed before the agent asks', (await proExpanded()) === 'false');
     await sendPrompt(
-      `Call the AskUserQuestion tool once, with exactly this question text: "${QUESTION}", header "Cleanup", and the options "Delete merged" and "Coordinator". Do nothing else.`,
+      `Call the AskUserQuestion tool once, with two questions: first exactly this question text: "${QUESTION}", header "Cleanup", and the options "Delete merged" and "Coordinator"; then the question "Which color?", header "Color", and the options "Red" and "Blue". Do nothing else.`,
     );
     const title = await waitFor(
       'the question dock is shown',
@@ -2523,6 +2523,45 @@ try {
       await evaluate(`getComputedStyle(document.querySelector('.dock .title')).whiteSpace === 'nowrap'`),
     );
     await shot('q2-collapsed');
+    await clickText('.dock .icon-button', '');
+    await waitFor('the dock unfolds', `document.querySelector('.dock .option') !== null`, 5000);
+    await clickText('.dock .option', '2');
+    await waitFor(
+      'the second question is shown',
+      `document.querySelector('.dock .title')?.innerText === 'Which color?'`,
+      5000,
+    );
+    await evaluate(`document.querySelector('.dock .other input').focus()`);
+    await typeText('Green, half typed');
+    await clickText('.dock .icon-button', '');
+    await sleep(300);
+    await shot('q3-before-tab-switch');
+    const tabId = activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).id;
+    await core.call('tab.create', { projectId });
+    await waitFor('the other tab is shown', `document.querySelector('.dock') === null`, 5000);
+    await core.call('tab.activate', { tabId });
+    await waitFor('the question tab is back', `document.querySelector('.dock .title') !== null`, 5000);
+    check(
+      'the question shown is kept across a tab switch',
+      (await evaluate(`document.querySelector('.dock .title').innerText`)) === 'Which color?',
+    );
+    check('the fold is kept', (await evaluate(`document.querySelector('.dock .body') === null`)) === true);
+    await clickText('.dock .icon-button', '');
+    await waitFor('the dock unfolds again', `document.querySelector('.dock .other input') !== null`, 5000);
+    const typed = await evaluate(`document.querySelector('.dock .other input').value`);
+    check('the typed answer is kept across a tab switch', typed === 'Green, half typed', JSON.stringify(typed));
+    await shot('q4-after-tab-switch');
+    await clickText('.dock .button', 'Previous');
+    await sleep(300);
+    const picked = await evaluate(
+      `[...document.querySelectorAll('.dock .option.selected')].map((o) => o.querySelector('.label').innerText)`,
+    );
+    check(
+      'the option picked is kept across a tab switch',
+      JSON.stringify(picked) === JSON.stringify(['Coordinator']),
+      JSON.stringify(picked),
+    );
+    await shot('q5-first-answer-kept');
   } else if (phase === 'agentsfinish') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });

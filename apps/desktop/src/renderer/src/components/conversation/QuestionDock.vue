@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import type { ConversationId, ConversationItem, Question, QuestionAnswers } from '@mipa/protocol';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import {
   collectAnswers,
   draftAnswer,
   EMPTY_DRAFT,
   nextStep,
   optionAtCode,
+  progressFor,
   type QuestionDraft,
+  type QuestionProgress,
   setOther,
   toggleOption,
+  withDraft,
 } from '../../conversation/question-draft';
 import { useCore } from '../../core/connection';
 import AppIcon from '../AppIcon.vue';
@@ -25,18 +28,28 @@ const props = defineProps<{
 const core = useCore();
 const root = useTemplateRef<HTMLElement>('root');
 
-const drafts = reactive(new Map<string, QuestionDraft>());
-const index = ref(0);
-const collapsed = ref(false);
+const saved = defineModel<QuestionProgress | null>('progress', { required: true });
+const progress = computed(() => progressFor(saved.value, props.item.id));
+const drafts = computed(() => progress.value.drafts);
+const index = computed(() => progress.value.index);
+const collapsed = computed({
+  get: () => progress.value.collapsed,
+  set: (value: boolean) => {
+    saved.value = { ...progress.value, collapsed: value };
+  },
+});
 const sending = ref(false);
 let advanceTimer: ReturnType<typeof setTimeout> | undefined;
 
-const draftOf = (question: Question): QuestionDraft => drafts.get(question.question) ?? EMPTY_DRAFT;
+const draftOf = (question: Question): QuestionDraft => drafts.value.get(question.question) ?? EMPTY_DRAFT;
+const saveDraft = (question: Question, draft: QuestionDraft): void => {
+  saved.value = withDraft(progress.value, question.question, draft);
+};
 const count = computed(() => props.item.questions.length);
 const current = computed(() => props.item.questions[index.value] ?? props.item.questions[0]);
 const last = computed(() => index.value === count.value - 1);
 const answered = computed(() => current.value !== undefined && draftAnswer(current.value, draftOf(current.value)) !== null);
-const complete = computed(() => collectAnswers(props.item.questions, drafts) !== null);
+const complete = computed(() => collectAnswers(props.item.questions, drafts.value) !== null);
 const preview = computed(() => {
   if (current.value === undefined) {
     return null;
@@ -69,7 +82,7 @@ const send = (answer: { kind: 'answered'; answers: QuestionAnswers } | { kind: '
 
 const goTo = (target: number): void => {
   cancelAdvance();
-  index.value = Math.max(0, Math.min(target, count.value - 1));
+  saved.value = { ...progress.value, index: Math.max(0, Math.min(target, count.value - 1)) };
   void nextTick(focusRoot);
 };
 
@@ -78,7 +91,7 @@ const proceed = (): void => {
   if (!answered.value || sending.value) {
     return;
   }
-  const step = nextStep(props.item.questions, drafts, index.value);
+  const step = nextStep(props.item.questions, drafts.value, index.value);
   if (step.kind === 'submit') {
     send({ kind: 'answered', answers: step.answers });
   } else {
@@ -92,7 +105,7 @@ const pick = (question: Question, label: string): void => {
     proceed();
     return;
   }
-  drafts.set(question.question, toggleOption(question, draftOf(question), label));
+  saveDraft(question, toggleOption(question, draftOf(question), label));
   if (!question.multiSelect) {
     advanceTimer = setTimeout(proceed, ADVANCE_DELAY);
   }
@@ -101,7 +114,7 @@ const pick = (question: Question, label: string): void => {
 const type = (question: Question, event: Event): void => {
   cancelAdvance();
   if (event.target instanceof HTMLInputElement) {
-    drafts.set(question.question, setOther(question, draftOf(question), event.target.value));
+    saveDraft(question, setOther(question, draftOf(question), event.target.value));
   }
 };
 

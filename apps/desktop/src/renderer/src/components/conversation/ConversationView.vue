@@ -366,6 +366,7 @@ watch(
       <QuestionDock
         v-if="pendingQuestion !== null"
         :key="pendingQuestion.id"
+        v-model:progress="host.question.value"
         :conversation-id="conversationId"
         :item="pendingQuestion"
         :active="active"

@@ -11,6 +11,7 @@ import { type InjectionKey, inject, type Ref, readonly, ref, shallowReactive, wa
 import type { CoreConnection } from '../core/connection';
 import type { DraftAttachment } from './attachments';
 import { type Draft, EMPTY_DRAFT } from './draft';
+import type { QuestionProgress } from './question-draft';
 import { ReadTracker } from './read-tracker';
 import { Transcript } from './transcript';
 
@@ -22,6 +23,7 @@ export class ConversationHost {
   readonly load: Readonly<Ref<ConversationLoad>>;
   readonly draft = ref<Draft>(EMPTY_DRAFT);
   readonly attachments = ref<readonly DraftAttachment[]>([]);
+  readonly question = ref<QuestionProgress | null>(null);
   readonly queue: Readonly<Ref<MessageQueue>>;
   readonly #queue = ref<MessageQueue>(EMPTY_QUEUE);
   readonly newFrom: Readonly<Ref<number | null>>;

@@ -6,8 +6,10 @@ import {
   EMPTY_DRAFT,
   nextStep,
   optionAtCode,
+  progressFor,
   setOther,
   toggleOption,
+  withDraft,
 } from './question-draft';
 
 const question = (multiSelect: boolean, text = 'Which?'): Question => ({
@@ -74,5 +76,26 @@ describe('question drafts', () => {
     expect(optionAtCode(question(false), 'Digit9')).toBeNull();
     expect(optionAtCode(question(false), 'Digit0')).toBeNull();
     expect(optionAtCode(question(false), 'KeyA')).toBeNull();
+  });
+});
+
+describe('question progress', () => {
+  it('keeps the drafts, the question shown and the fold of the same request', () => {
+    const fresh = progressFor(null, 'request-1');
+    expect(fresh).toEqual({ requestId: 'request-1', drafts: new Map(), index: 0, collapsed: false });
+    const typed = { ...withDraft(fresh, 'Which?', { selected: [], other: 'Kiwi' }), index: 1, collapsed: true };
+    expect(progressFor(typed, 'request-1')).toBe(typed);
+    expect(typed.drafts.get('Which?')).toEqual({ selected: [], other: 'Kiwi' });
+    expect(fresh.drafts.size).toBe(0);
+  });
+
+  it('starts afresh for another request', () => {
+    const typed = withDraft(progressFor(null, 'request-1'), 'Which?', { selected: ['Pear'], other: '' });
+    expect(progressFor(typed, 'request-2')).toEqual({
+      requestId: 'request-2',
+      drafts: new Map(),
+      index: 0,
+      collapsed: false,
+    });
   });
 });

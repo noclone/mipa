@@ -7,6 +7,21 @@ export interface QuestionDraft {
 
 export const EMPTY_DRAFT: QuestionDraft = { selected: [], other: '' };
 
+export interface QuestionProgress {
+  readonly requestId: string;
+  readonly drafts: ReadonlyMap<string, QuestionDraft>;
+  readonly index: number;
+  readonly collapsed: boolean;
+}
+
+export const progressFor = (saved: QuestionProgress | null, requestId: string): QuestionProgress =>
+  saved?.requestId === requestId ? saved : { requestId, drafts: new Map(), index: 0, collapsed: false };
+
+export const withDraft = (progress: QuestionProgress, question: string, draft: QuestionDraft): QuestionProgress => ({
+  ...progress,
+  drafts: new Map(progress.drafts).set(question, draft),
+});
+
 export const toggleOption = (question: Question, draft: QuestionDraft, label: string): QuestionDraft => {
   if (!question.multiSelect) {
     return { selected: draft.selected.includes(label) ? [] : [label], other: '' };
