@@ -170,3 +170,14 @@ export const deleteToast = (outcome: WorktreeDeleteOutcome): DeleteToast | null 
   }
   return null;
 };
+
+export const forgottenToast = (names: readonly string[]): { title: string; description: string } =>
+  names.length === 1
+    ? {
+        title: `Workspace ${names[0]} removed`,
+        description: 'Its folder no longer exists, so mipa removed it from the sidebar.',
+      }
+    : {
+        title: `${names.length} workspaces removed`,
+        description: `Their folders no longer exist, so mipa removed them from the sidebar: ${names.join(', ')}.`,
+      };

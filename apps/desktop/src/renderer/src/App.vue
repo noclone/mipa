@@ -35,6 +35,7 @@ import { createToasts, ToastsKey } from './ui/toasts';
 import { createUiState, UiStateKey } from './ui/ui-state';
 import { createWindowFocus, WindowFocusKey } from './ui/window-focus';
 import { createWorktreeActions, WorktreeActionsKey } from './worktrees/worktree-actions';
+import { forgottenToast } from './worktrees/worktree-texts';
 
 const core = createCoreConnection(window.mipa.core);
 const ui = createUiState();
@@ -58,6 +59,9 @@ const fileExplorer = createFileExplorer(core);
 onBeforeUnmount(fileExplorer.dispose);
 const fileActions = createFileActions(window.mipa.files, navigator.clipboard, createNvimOpener(core));
 const worktreeActions = createWorktreeActions({ core, ui, toasts });
+onBeforeUnmount(
+  core.onWorktreesForgotten((names) => toasts.show({ kind: 'warning', ...forgottenToast(names), durationMs: 10_000 })),
+);
 const commands = createCommands({
   core,
   ui,

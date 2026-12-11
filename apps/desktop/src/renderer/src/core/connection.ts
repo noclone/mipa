@@ -46,6 +46,7 @@ export interface CoreConnection {
   attachConversation(conversationId: ConversationId, handlers: ConversationHandlers): Promise<ConversationAttachment>;
   onFilesChanged(listener: FilesChangeListener): () => void;
   onGitChanged(listener: GitChangeListener): () => void;
+  onWorktreesForgotten(listener: (names: readonly string[]) => void): () => void;
   dismissRequestError(): void;
 }
 
@@ -78,6 +79,7 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
   let client: CoreClient | null = null;
   const filesListeners = new Set<FilesChangeListener>();
   const gitListeners = new Set<GitChangeListener>();
+  const forgottenListeners = new Set<(names: readonly string[]) => void>();
 
   const run = async (): Promise<never> => {
     let attempt = 0;
@@ -124,6 +126,11 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
             listener(projectId);
           }
         });
+        const unsubscribeForgotten = connected.subscribeWorktreesForgotten((names) => {
+          for (const listener of forgottenListeners) {
+            listener(names);
+          }
+        });
         const reason = await waitForClose(connected);
         unsubscribe();
         unsubscribeStatuses();
@@ -133,6 +140,7 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
         unsubscribeCreations();
         unsubscribeFiles();
         unsubscribeGit();
+        unsubscribeForgotten();
         connectionError.value = `lost the connection to the mipa core (${reason.message}), reconnecting…`;
       } catch (error) {
         connectionError.value = connectionFailure(error);
@@ -182,6 +190,10 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
     onGitChanged: (listener) => {
       gitListeners.add(listener);
       return () => gitListeners.delete(listener);
+    },
+    onWorktreesForgotten: (listener) => {
+      forgottenListeners.add(listener);
+      return () => forgottenListeners.delete(listener);
     },
     dismissRequestError: () => {
       requestError.value = null;

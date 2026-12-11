@@ -8,7 +8,7 @@ import type {
   TokenUsage,
 } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
-import { ClaudeProvider, MISSING_EXECUTABLE, mcpServerOf } from './claude-provider';
+import { ClaudeProvider, MISSING_EXECUTABLE, mcpServerOf, missingDirectory } from './claude-provider';
 import type {
   PermissionRequest,
   ProviderListener,
@@ -227,6 +227,7 @@ const setup = (executable: string | null = '/usr/bin/claude') => {
     newId: () => `gen-${++counter}`,
     query: fakeQuery,
     placeSession: (sessionId, directory) => placed.push([sessionId, directory]),
+    directoryExists: (directory) => directory !== '/work/gone',
     now: () => 4242,
   });
   return { provider, queries, placed };
@@ -877,6 +878,15 @@ describe('ClaudeProvider', () => {
     await settle();
     expect(queries).toHaveLength(0);
     expect(recorded.closed).toBe(MISSING_EXECUTABLE);
+  });
+
+  it('closes at once when its folder no longer exists, instead of starting the CLI there', async () => {
+    const { provider, queries } = setup();
+    const { recorded, listener } = recordingListener();
+    provider.open({ ...sessionOptions, cwd: '/work/gone' }, listener).prompt(hello, MESSAGE_ID, 'turn');
+    await settle();
+    expect(queries).toHaveLength(0);
+    expect(recorded.closed).toBe(missingDirectory('/work/gone'));
   });
 
   it.each<[PermissionAnswer, unknown]>([

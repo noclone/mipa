@@ -1,4 +1,5 @@
 import type { UUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import {
   type CanUseTool,
   createSdkMcpServer,
@@ -51,6 +52,7 @@ export interface ClaudeProviderOptions {
   readonly query?: typeof query;
   readonly transcripts?: TranscriptFiles;
   readonly placeSession?: (sessionId: string, directory: string) => void;
+  readonly directoryExists?: (directory: string) => boolean;
   now?(): number;
 }
 
@@ -182,6 +184,11 @@ const toolServers = (tools: readonly AgentTool[]): { mcpServers?: Record<string,
       };
 
 export const MISSING_EXECUTABLE = 'the claude CLI was not found on PATH';
+
+export const missingDirectory = (directory: string): string => `the folder ${directory} no longer exists`;
+
+const isDirectory = (directory: string): boolean =>
+  statSync(directory, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
 const closedSession = (listener: ProviderListener, error: string): ProviderSession => {
   queueMicrotask(() => listener.closed(error));
@@ -330,6 +337,9 @@ export class ClaudeProvider implements AgentProvider {
     const executable = this.#options.executable();
     if (executable === null) {
       return closedSession(listener, MISSING_EXECUTABLE);
+    }
+    if (!(this.#options.directoryExists ?? isDirectory)(options.cwd)) {
+      return closedSession(listener, missingDirectory(options.cwd));
     }
     if (options.resume !== null) {
       this.#placeSession(options.resume, options.cwd);

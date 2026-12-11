@@ -141,6 +141,12 @@ export const listen = (
     }
   });
 
+  const unsubscribeForgotten = worktrees.subscribeForgotten((names) => {
+    for (const socket of clients) {
+      send(socket, { kind: 'worktree.forgotten', names: [...names] });
+    }
+  });
+
   const reportFailure = (socket: net.Socket, id: number, error: unknown): void => {
     if (error instanceof CommandError) {
       sendError(socket, id, error.code, error.message);
@@ -273,6 +279,7 @@ export const listen = (
             unsubscribeRestart();
             unsubscribeUsage();
             unsubscribeCreations();
+            unsubscribeForgotten();
             for (const socket of clients) {
               socket.destroy();
             }

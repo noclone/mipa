@@ -1366,6 +1366,24 @@ try {
       5000,
     );
 
+    run(`git worktree remove --force ${failedPath}`);
+    await waitFor(
+      'a worktree removed outside mipa leaves the sidebar',
+      `![...document.querySelectorAll('.worktree .worktree-name')].some((n) => n.innerText === 'broken setup')`,
+      10000,
+    );
+    await waitFor(
+      'a toast tells the worktree was removed',
+      `[...document.querySelectorAll('.toast .title')].some((t) => t.innerText === 'Workspace broken setup removed')`,
+      5000,
+    );
+    check(
+      'the removed worktree is forgotten by the core',
+      !(await freshState()).projects.some((p) => p.id === failed.projectId),
+    );
+    check('its branch is kept', run('git branch --list').includes('broken-setup'));
+    await shot('w12g-removed-outside');
+
     await clickText('.shortcuts .row', 'Settings');
     await waitFor('settings shown', `document.querySelector('.group-title') !== null`, 5000);
     await evaluate(`document.querySelector('.group-title')?.scrollIntoView()`);

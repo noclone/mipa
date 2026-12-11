@@ -130,6 +130,7 @@ export class CoreClient {
   readonly #restartListeners = new Set<(report: RestartReport) => void>();
   readonly #usageListeners = new Set<(usage: ClaudeUsage) => void>();
   readonly #creationsListeners = new Set<(creations: readonly WorktreeCreation[]) => void>();
+  readonly #forgottenListeners = new Set<(names: readonly string[]) => void>();
   #restart: RestartReport;
   #usage: ClaudeUsage;
   #creations: readonly WorktreeCreation[];
@@ -248,6 +249,11 @@ export class CoreClient {
   subscribeCreations(listener: (creations: readonly WorktreeCreation[]) => void): () => void {
     this.#creationsListeners.add(listener);
     return () => this.#creationsListeners.delete(listener);
+  }
+
+  subscribeWorktreesForgotten(listener: (names: readonly string[]) => void): () => void {
+    this.#forgottenListeners.add(listener);
+    return () => this.#forgottenListeners.delete(listener);
   }
 
   subscribeFilesChanged(listener: FilesChangeListener): () => void {
@@ -423,6 +429,11 @@ export class CoreClient {
         this.#creations = message.creations;
         for (const listener of this.#creationsListeners) {
           listener(message.creations);
+        }
+        return;
+      case 'worktree.forgotten':
+        for (const listener of this.#forgottenListeners) {
+          listener(message.names);
         }
         return;
       case 'usage.changed':

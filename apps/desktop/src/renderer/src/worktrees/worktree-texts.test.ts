@@ -1,9 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { ageLabel, branchExample, deleteToast, isValidPrefix, lossSummary, noticeToast } from './worktree-texts';
+import {
+  ageLabel,
+  branchExample,
+  deleteToast,
+  forgottenToast,
+  isValidPrefix,
+  lossSummary,
+  noticeToast,
+} from './worktree-texts';
 
 const NOW = Date.parse('2026-12-06T12:00:00Z');
 
 describe('worktree texts', () => {
+  it('names the workspaces forgotten because their folder is gone', () => {
+    expect(forgottenToast(['krill'])).toEqual({
+      title: 'Workspace krill removed',
+      description: 'Its folder no longer exists, so mipa removed it from the sidebar.',
+    });
+    expect(forgottenToast(['krill', 'prawn'])).toEqual({
+      title: '2 workspaces removed',
+      description: 'Their folders no longer exist, so mipa removed them from the sidebar: krill, prawn.',
+    });
+  });
+
   it('summarizes what a delete would lose, like Orca', () => {
     const loss = { changes: 0, localOnly: [], localOnlyCount: 0, conflict: false };
     expect(lossSummary(loss)).toBe('No uncommitted changes');

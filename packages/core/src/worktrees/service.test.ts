@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -12,7 +12,7 @@ import {
   type TerminalId,
   type WorktreeSettings,
 } from '@mipa/protocol';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runGit } from '../git-command';
 import { Workspace } from '../workspace';
 import { setupCommand, setupRunner, WorktreeService } from './service';
@@ -327,5 +327,46 @@ describe('cleanup', () => {
     }));
     expect(await service.runCleanup()).toEqual({ deleted: ['Abalone'], failed: [], keptBranches: [] });
     expect(workspace.state.projects.map((candidate) => candidate.id)).toEqual([parentId, unmerged.projectId]);
+  });
+});
+
+describe('worktrees removed outside mipa', () => {
+  it('forgets a worktree whose folder is gone, goes back to its project and tells who listens', async () => {
+    const gone = await create();
+    const kept = await create();
+    const forgotten: (readonly string[])[] = [];
+    service.subscribeForgotten((names) => forgotten.push(names));
+    await workspace.execute('project.activate', { projectId: gone.projectId });
+    await git(repo, 'worktree', 'remove', project(gone.projectId).rootPath);
+    expect(await service.forgetMissing()).toEqual(['Abalone']);
+    expect(workspace.state.projects.map((candidate) => candidate.id)).toEqual([parentId, kept.projectId]);
+    expect(workspace.state.activeProjectId).toBe(parentId);
+    expect(forgotten).toEqual([['Abalone']]);
+    expect(await git(repo, 'branch', '--list', 'abalone')).toContain('abalone');
+    expect(await service.forgetMissing()).toEqual([]);
+  });
+
+  it('keeps the worktrees while their repository itself is unreachable', async () => {
+    const { projectId } = await create();
+    await rm(project(projectId).rootPath, { recursive: true, force: true });
+    const moved = path.join(directory, 'moved');
+    await rename(repo, moved);
+    expect(await service.forgetMissing()).toEqual([]);
+    await rename(moved, repo);
+    expect(await service.forgetMissing()).toEqual(['Abalone']);
+  });
+
+  it('notices a worktree folder removed while running, but not one deleted through mipa', async () => {
+    const deleted = await create();
+    const removed = await create();
+    const forgotten: (readonly string[])[] = [];
+    service.subscribeForgotten((names) => forgotten.push(names));
+    service.start();
+    await vi.waitFor(() => expect(service.forgetMissing()).resolves.toEqual([]));
+    await service.delete(deleted.projectId, false);
+    const { name, rootPath } = project(removed.projectId);
+    await git(repo, 'worktree', 'remove', rootPath);
+    await vi.waitFor(() => expect(forgotten).toEqual([[name]]), { timeout: 3000 });
+    expect(workspace.state.projects.map((candidate) => candidate.id)).toEqual([parentId]);
   });
 });

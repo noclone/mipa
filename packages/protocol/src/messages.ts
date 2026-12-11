@@ -8,7 +8,7 @@ import { Index } from './primitives';
 import { TerminalStatus } from './terminal-status';
 import { WorktreeCreation } from './worktrees';
 
-export const PROTOCOL_VERSION = 42;
+export const PROTOCOL_VERSION = 43;
 
 export const RequestId = Index;
 
@@ -61,5 +61,6 @@ export const ServerMessage = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('restart.changed'), report: RestartReport }),
   z.object({ kind: z.literal('usage.changed'), usage: ClaudeUsage }),
   z.object({ kind: z.literal('worktree.creations'), creations: z.array(WorktreeCreation) }),
+  z.object({ kind: z.literal('worktree.forgotten'), names: z.array(z.string()) }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;

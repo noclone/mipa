@@ -16,6 +16,7 @@ export type WorktreeApi = Pick<
   WorktreeService,
   | 'creations'
   | 'subscribe'
+  | 'subscribeForgotten'
   | 'context'
   | 'create'
   | 'dismissCreation'

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { type FSWatcher, watch } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +69,7 @@ import {
 
 export const DEFAULT_WORKSPACE_DIRECTORY = path.join('mipa', 'workspaces');
 export const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+const MISSING_CHECK_DELAY_MS = 300;
 const ARCHIVE_TIMEOUT_MS = 5 * 60 * 1000;
 const OUTPUT_TAIL = 4000;
 
@@ -87,6 +89,8 @@ export interface CreateOptions {
 }
 
 export type CreationsListener = (creations: readonly WorktreeCreation[]) => void;
+
+export type ForgottenListener = (names: readonly string[]) => void;
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -136,6 +140,13 @@ export class WorktreeService {
   readonly #workspace: Workspace;
   readonly #creations = new Map<WorktreeCreationId, WorktreeCreation>();
   readonly #listeners = new Set<CreationsListener>();
+  readonly #forgottenListeners = new Set<ForgottenListener>();
+  readonly #deleting = new Set<ProjectId>();
+  readonly #watchers = new Map<string, FSWatcher>();
+  #watchedWorktrees: string | null = null;
+  #missingCheck: Promise<string[]> = Promise.resolve([]);
+  #missingTimer: NodeJS.Timeout | null = null;
+  #disposed = false;
   readonly #repositoryLocks = new Map<string, Promise<unknown>>();
   #cleanupTimer: NodeJS.Timeout | null = null;
   #cleaning: Promise<CleanupReport> | null = null;
@@ -154,9 +165,15 @@ export class WorktreeService {
         rules = next;
         void this.#scheduledCleanup();
       }
+      void this.#watchWorktreeFolders(false);
     });
-    this.#cleanupTimer = setInterval(() => void this.#scheduledCleanup(), CLEANUP_INTERVAL_MS);
+    this.#cleanupTimer = setInterval(() => {
+      void this.forgetMissing();
+      void this.#scheduledCleanup();
+    }, CLEANUP_INTERVAL_MS);
     this.#cleanupTimer.unref();
+    void this.forgetMissing();
+    void this.#watchWorktreeFolders(false);
     void this.#scheduledCleanup();
   }
 
@@ -167,7 +184,14 @@ export class WorktreeService {
       clearInterval(this.#cleanupTimer);
       this.#cleanupTimer = null;
     }
+    if (this.#missingTimer !== null) {
+      clearTimeout(this.#missingTimer);
+      this.#missingTimer = null;
+    }
+    this.#disposed = true;
+    this.#closeWatchers();
     this.#listeners.clear();
+    this.#forgottenListeners.clear();
   }
 
   get creations(): WorktreeCreation[] {
@@ -177,6 +201,20 @@ export class WorktreeService {
   subscribe(listener: CreationsListener): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  subscribeForgotten(listener: ForgottenListener): () => void {
+    this.#forgottenListeners.add(listener);
+    return () => this.#forgottenListeners.delete(listener);
+  }
+
+  forgetMissing(): Promise<string[]> {
+    const run = this.#missingCheck.then(() => this.#forgetMissing());
+    this.#missingCheck = run.catch((error: unknown) => {
+      this.#log(`checking the worktree folders failed: ${messageOf(error)}`);
+      return [];
+    });
+    return run;
   }
 
   dismissCreation(creationId: WorktreeCreationId): void {
@@ -257,6 +295,15 @@ export class WorktreeService {
 
   async delete(projectId: ProjectId, force: boolean): Promise<WorktreeDeleteOutcome> {
     const project = this.#worktree(projectId);
+    this.#deleting.add(project.id);
+    try {
+      return await this.#delete(project, force);
+    } finally {
+      this.#deleting.delete(project.id);
+    }
+  }
+
+  async #delete(project: Project, force: boolean): Promise<WorktreeDeleteOutcome> {
     const parent = this.#parentOf(project);
     const worktreePath = await this.#worktreePath(project);
     const archive = parent.worktreeSettings.archiveScript.trim();
@@ -673,6 +720,90 @@ export class WorktreeService {
         this.#repositoryLocks.delete(key);
       }
     }
+  }
+
+  async #forgetMissing(): Promise<string[]> {
+    const missing: Project[] = [];
+    for (const project of this.#workspace.state.projects) {
+      if (project.worktree === null || this.#deleting.has(project.id)) {
+        continue;
+      }
+      const parent = this.#parentOf(project);
+      if ((await pathExists(parent.rootPath)) && !(await pathExists(await this.#worktreePath(project)))) {
+        missing.push(project);
+      }
+    }
+    if (missing.length === 0) {
+      return [];
+    }
+    const forgotten: string[] = [];
+    await this.#workspace.update((state) =>
+      missing.flatMap((project) => {
+        const parentId = project.worktree?.parentId;
+        if (parentId === undefined || this.#deleting.has(project.id)) {
+          return [];
+        }
+        const events = this.#removalEvents(state, project.id, parentId);
+        if (events.length > 0) {
+          forgotten.push(project.name);
+        }
+        return events;
+      }),
+    );
+    if (forgotten.length > 0) {
+      this.#log(`worktree folders removed outside mipa, forgot ${forgotten.join(', ')}`);
+      for (const listener of this.#forgottenListeners) {
+        listener(forgotten);
+      }
+    }
+    return forgotten;
+  }
+
+  #scheduleMissingCheck(): void {
+    if (this.#disposed) {
+      return;
+    }
+    if (this.#missingTimer !== null) {
+      clearTimeout(this.#missingTimer);
+    }
+    this.#missingTimer = setTimeout(() => {
+      this.#missingTimer = null;
+      void this.forgetMissing().then(() => this.#watchWorktreeFolders(true));
+    }, MISSING_CHECK_DELAY_MS);
+    this.#missingTimer.unref();
+  }
+
+  async #watchWorktreeFolders(rewatch: boolean): Promise<void> {
+    const worktrees = this.#workspace.state.projects.filter((project) => project.worktree !== null);
+    const key = JSON.stringify(worktrees.map((project) => [project.id, project.rootPath]));
+    if (!rewatch && key === this.#watchedWorktrees) {
+      return;
+    }
+    this.#watchedWorktrees = key;
+    const folders = new Set(
+      await Promise.all(worktrees.map(async (project) => path.dirname(await this.#worktreePath(project)))),
+    );
+    if (this.#disposed || key !== this.#watchedWorktrees) {
+      return;
+    }
+    this.#closeWatchers();
+    for (const folder of folders) {
+      try {
+        const watcher = watch(folder, { persistent: false }, () => this.#scheduleMissingCheck());
+        watcher.on('error', () => {
+          watcher.close();
+          this.#scheduleMissingCheck();
+        });
+        this.#watchers.set(folder, watcher);
+      } catch {}
+    }
+  }
+
+  #closeWatchers(): void {
+    for (const watcher of this.#watchers.values()) {
+      watcher.close();
+    }
+    this.#watchers.clear();
   }
 
   #removalEvents(state: WorkspaceState, projectId: ProjectId, parentId: ProjectId): WorkspaceEvent[] {
