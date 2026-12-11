@@ -7,6 +7,7 @@ import { stopCore } from '@mipa/core/stop-core';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { IpcChannel, type UpdateState } from '../shared/bridge';
 import { availableUpdate, EXECUTABLE, installLayout, switchCurrent } from './install-layout';
+import { createUpdateCheck } from './update-check';
 
 const LAUNCH_ENV_DROPPED = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'ELECTRON_NO_ATTACH_CONSOLE'];
 
@@ -30,15 +31,15 @@ export const registerUpdates = async (): Promise<void> => {
   let state: UpdateState = { current, available: null };
   let watcher: FSWatcher | null = null;
 
-  const refresh = async (): Promise<void> => {
-    const available = await availableUpdate(layout, current);
-    if (available !== state.available) {
+  const check = createUpdateCheck(
+    () => availableUpdate(layout, current),
+    (available) => {
       state = { current, available };
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send(IpcChannel.updateChanged, state);
       }
-    }
-  };
+    },
+  );
 
   ipcMain.handle(IpcChannel.updateState, () => state);
   ipcMain.handle(IpcChannel.updateApply, async () => {
@@ -65,7 +66,7 @@ export const registerUpdates = async (): Promise<void> => {
     return;
   }
   await mkdir(layout.root, { recursive: true });
-  watcher = watch(layout.root, () => void refresh());
+  watcher = watch(layout.root, () => void check.refresh());
   app.on('will-quit', () => watcher?.close());
-  await refresh();
+  await check.refresh();
 };
