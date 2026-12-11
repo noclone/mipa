@@ -9,11 +9,13 @@ import { ClipboardLog } from './conversations/clipboard-log';
 import { shimEnvironment, writeShims } from './conversations/clipboard-shims';
 import { InterruptionLog } from './conversations/interruptions';
 import { ConversationManager } from './conversations/manager';
+import { createMethodTools } from './conversations/method-tools';
 import type { AgentProvider } from './conversations/provider';
 import { QueuedMessageStore } from './conversations/queued-messages';
 import { childEnvironment, findExecutable } from './environment';
 import { FileManager } from './files';
 import { GitManager } from './git';
+import { type CoreServices, createMethodRunner, type MethodRunner } from './method-runner';
 import { corePidPath, coreSocketPath, type DaemonPaths } from './paths';
 import { type LoadedWorkspace, loadWorkspace, WorkspaceStore } from './persistence';
 import { type BridgeClient, createRemoteControl, type RemoteConversations } from './remote-control';
@@ -202,6 +204,7 @@ export const startDaemon = async (
           },
           conversationId,
         ),
+        ...createMethodTools({ workspace, runner: (): MethodRunner => methodRunner }, conversationId),
       ],
     });
     conversations.start();
@@ -239,14 +242,21 @@ export const startDaemon = async (
       inhibitor: sleepInhibitor,
     });
     sleepGuard.start();
+    const coreServices: CoreServices = {
+      workspace,
+      terminals,
+      conversations,
+      files,
+      git,
+      worktrees,
+      agents: todoWork,
+      todoImages,
+    };
+    const methodRunner = createMethodRunner(coreServices);
     await rm(socketPath, { force: true });
     let server: CoreServer;
     try {
-      server = await listen(
-        socketPath,
-        { workspace, terminals, conversations, files, git, worktrees, agents: todoWork, todoImages },
-        { onInternalError: (error) => log(`internal error: ${error}`) },
-      );
+      server = await listen(socketPath, coreServices, { onInternalError: (error) => log(`internal error: ${error}`) });
     } catch (error) {
       sleepGuard.dispose();
       followUp.dispose();

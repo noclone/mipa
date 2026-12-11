@@ -1,6 +1,6 @@
 import {
   type ConversationId,
-  type ProjectId,
+  ProjectId,
   TodoId,
   type TodoImage,
   TodoStatus,
@@ -8,6 +8,7 @@ import {
   todoOwner,
 } from '@mipa/protocol';
 import { z } from 'zod';
+import { requireTodoOwner } from '../commands';
 import { requireConversation } from '../conversation-commands';
 import { type AgentTool, defineTool } from '../conversations/agent-tools';
 import type { Workspace } from '../workspace';
@@ -20,7 +21,10 @@ export interface TodoToolServices {
   imagePath(ownerId: ProjectId, todoId: TodoId, image: TodoImage): string;
 }
 
-const ownerOf = (workspace: Workspace, conversationId: ConversationId) => {
+const ownerOf = (workspace: Workspace, conversationId: ConversationId, projectId?: ProjectId) => {
+  if (projectId !== undefined) {
+    return requireTodoOwner(workspace.state, projectId);
+  }
   const conversation = requireConversation(workspace.state, conversationId);
   const owner = todoOwner(workspace.state, conversation.projectId);
   if (owner === null) {
@@ -28,6 +32,8 @@ const ownerOf = (workspace: Workspace, conversationId: ConversationId) => {
   }
   return owner;
 };
+
+const OTHER_PROJECT = 'A worktree shares the TODO list of its project; project ids come from get_state.';
 
 export const createTodoTools = (services: TodoToolServices, conversationId: ConversationId): AgentTool[] => [
   defineTool({
@@ -57,28 +63,28 @@ export const createTodoTools = (services: TodoToolServices, conversationId: Conv
   }),
   defineTool({
     name: 'todo_add',
-    description: 'Add an item to the TODO list of your project. Returns its id.',
-    input: { text: TodoText },
+    description: `Add an item to the TODO list of your project, or of another project with projectId. ${OTHER_PROJECT} Returns its id.`,
+    input: { text: TodoText, projectId: ProjectId.optional() },
     readOnly: false,
-    run: async ({ text }) => {
-      const owner = ownerOf(services.workspace, conversationId);
+    run: async ({ text, projectId }) => {
+      const owner = ownerOf(services.workspace, conversationId, projectId);
       const { todoId } = await services.workspace.execute('todo.add', { projectId: owner.id, text });
       return JSON.stringify({ id: todoId });
     },
   }),
   defineTool({
     name: 'todo_update',
-    description:
-      'Update a TODO item of your project: its status (setting inProgress assigns it to you), a short note (your question when it is unclear, what you did when it is done), or its text.',
+    description: `Update a TODO item of your project, or of another project with projectId: its status (setting inProgress assigns it to you), a short note (your question when it is unclear, what you did when it is done), or its text. ${OTHER_PROJECT}`,
     input: {
       id: z.string().min(1),
+      projectId: ProjectId.optional(),
       status: TodoStatus.optional(),
       note: z.string().max(4000).nullable().optional(),
       text: TodoText.optional(),
     },
     readOnly: false,
-    run: async ({ id, status, note, text }) => {
-      const owner = ownerOf(services.workspace, conversationId);
+    run: async ({ id, projectId, status, note, text }) => {
+      const owner = ownerOf(services.workspace, conversationId, projectId);
       await services.workspace.execute('todo.update', {
         projectId: owner.id,
         todoId: TodoId.parse(id),

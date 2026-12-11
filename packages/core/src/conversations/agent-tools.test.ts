@@ -70,11 +70,17 @@ describe('agent tools', () => {
     const { tools } = await setup();
     expect(tools.map((tool) => [tool.name, tool.readOnly])).toEqual([
       ['get_workspace', true],
+      ['get_state', true],
       ['open_terminal', false],
       ['get_setup_script', true],
       ['set_setup_script', false],
       ['read_terminal', true],
     ]);
+  });
+
+  it('gives the whole workspace state', async () => {
+    const { toolNamed, workspace } = await setup();
+    expect(JSON.parse(await toolNamed('get_state').run({}))).toEqual(workspace.state);
   });
 
   it('describes the workspace and where the agent is', async () => {

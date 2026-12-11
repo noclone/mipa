@@ -179,6 +179,14 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
       JSON.stringify(describeWorkspace(services.workspace.state, services.terminals, conversationId), null, 2),
   }),
   defineTool({
+    name: 'get_state',
+    description:
+      'The whole mipa workspace state, as the mipa window sees it: groups and their agent settings, projects with their worktree info, tabs, layouts and TODO lists, every conversation (shown in a pane or not), and the settings. It gives the ids the other mipa tools take; get_workspace is a shorter summary.',
+    input: {},
+    readOnly: true,
+    run: async () => JSON.stringify(services.workspace.state),
+  }),
+  defineTool({
     name: 'open_terminal',
     description:
       'Open a new terminal in your project, started in the project root, without taking the focus from the user. It opens next to your pane ("right" or "below"), or in a new tab ("tab", also used when your conversation is not shown). Returns the ids of the terminal and its pane.',

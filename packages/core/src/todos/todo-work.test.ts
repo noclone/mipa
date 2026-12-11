@@ -280,4 +280,18 @@ describe('TodoWork', () => {
     ).toEqual(['Found a second bug']);
     expect(todos()[0]).toMatchObject({ status: 'done', note: 'Fixed the token check', conversationId });
   });
+
+  it('lets an agent add and update items of another project', async () => {
+    const { work, workspace, projectId, add, tool } = await setup();
+    await add('Fix the login');
+    const { projectId: otherId } = await workspace.execute('project.add', { rootPath: '/work/other' });
+    const { conversationId } = await work.workOnTodos(projectId);
+    const { id } = JSON.parse(await tool(conversationId, 'todo_add').run({ text: 'Elsewhere', projectId: otherId }));
+    await tool(conversationId, 'todo_update').run({ id, projectId: otherId, status: 'done', note: 'Done there' });
+    const other = workspace.state.projects.find((project) => project.id === otherId);
+    expect(other?.todos).toMatchObject([{ id, text: 'Elsewhere', status: 'done', note: 'Done there' }]);
+    await expect(tool(conversationId, 'todo_add').run({ text: 'Nowhere', projectId: 'missing' })).rejects.toThrow(
+      'does not exist',
+    );
+  });
 });
