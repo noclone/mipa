@@ -1032,6 +1032,7 @@ describe('ClaudeProvider', () => {
       transcripts: {
         sessions: async () => [],
         sessionsIn: async () => [],
+        session: async () => null,
         messages: async (sessionId) => {
           requested.push(['messages', sessionId]);
           return messages;
@@ -1134,7 +1135,7 @@ describe('ClaudeProvider', () => {
     expect(await transcriptProvider([{ type: 'user', uuid: 'u1' }]).latestForkPoint('session-1')).toBeNull();
   });
 
-  it('lists the sessions of a directory through its transcript files', async () => {
+  it('lists the sessions of a directory and reads one session through its transcript files', async () => {
     const provider = new ClaudeProvider({
       executable: () => null,
       env: {},
@@ -1144,6 +1145,8 @@ describe('ClaudeProvider', () => {
         sessionsIn: async (folder) => [
           { sessionId: 'gone', title: 'Gone', lastActiveAt: 2, directory: `${folder}/krill` },
         ],
+        session: async (sessionId, directory) =>
+          sessionId === 'cleared' ? { sessionId, title: directory, lastActiveAt: 3 } : null,
         messages: async () => [],
         subagents: async () => [],
         notifications: async () => [],
@@ -1155,6 +1158,12 @@ describe('ClaudeProvider', () => {
     expect(await provider.listSessionsIn('/work/trees/app')).toEqual([
       { sessionId: 'gone', title: 'Gone', lastActiveAt: 2, directory: '/work/trees/app/krill' },
     ]);
+    expect(await provider.sessionInfo('cleared', '/work/app')).toEqual({
+      sessionId: 'cleared',
+      title: '/work/app',
+      lastActiveAt: 3,
+    });
+    expect(await provider.sessionInfo('other', '/work/app')).toBeNull();
   });
 });
 

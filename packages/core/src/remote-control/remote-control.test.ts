@@ -402,6 +402,7 @@ describe('RemoteControl', () => {
       lastActiveAt: 0,
       coordinatorId: null,
       remoteControlSessionId: null,
+      clearedSessionIds: [],
     } satisfies Conversation;
     await expect(remote.create(conversation)).resolves.toBe(SESSION);
     await remote.create({ ...conversation, summary: null });

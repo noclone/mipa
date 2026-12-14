@@ -36,6 +36,7 @@ export class FakeProvider implements AgentProvider {
   mcpSignInUrl: string | null = 'https://auth.example.com/authorize';
   listSessions: AgentProvider['listSessions'] = async () => [];
   listSessionsIn: AgentProvider['listSessionsIn'] = async () => [];
+  sessionInfo: AgentProvider['sessionInfo'] = async () => null;
   fileRewind: FileRewind = FILES_REWOUND;
 
   open(options: ProviderSessionOptions, listener: ProviderListener): ProviderSession {

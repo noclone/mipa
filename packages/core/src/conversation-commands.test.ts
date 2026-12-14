@@ -59,6 +59,7 @@ describe('conversation commands', () => {
         lastActiveAt: 4242,
         coordinatorId: null,
         remoteControlSessionId: null,
+        clearedSessionIds: [],
       },
     ]);
     expect(activeTab().root).toEqual({ kind: 'pane', id: paneId, content: { kind: 'conversation', conversationId } });

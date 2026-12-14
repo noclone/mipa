@@ -39,6 +39,7 @@ const setup = async () => {
     lastActiveAt: 0,
     coordinatorId,
     remoteControlSessionId: null,
+    clearedSessionIds: [],
   });
   await workspace.update(() => [
     { type: 'conversation.created', conversation: conversation(COORDINATOR, 'TODO coordinator', null) },

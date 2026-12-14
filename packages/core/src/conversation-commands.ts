@@ -163,6 +163,7 @@ export const conversationHandlers: Handlers<
         lastActiveAt: context.now(),
         coordinatorId: null,
         remoteControlSessionId: null,
+        clearedSessionIds: [],
       };
       return {
         result: { conversationId: conversation.id },

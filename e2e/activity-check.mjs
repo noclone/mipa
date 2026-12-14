@@ -2688,6 +2688,43 @@ try {
       (await evaluate(`document.querySelectorAll('.conversation .turn-status').length`)) === 1,
     );
     await shot('c4-after-clear');
+    check(
+      'the conversation keeps the session it left',
+      JSON.stringify((await freshState()).conversations.find((c) => c.id === conversationId).clearedSessionIds) ===
+        JSON.stringify([before]),
+    );
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    const [left] = (await core.call('conversation.listExternal', {})).sessions;
+    await typeText('/resume');
+    await chord({ key: 'Enter', code: 'Enter' });
+    const rows = await waitFor(
+      'resume list shown',
+      `(() => { const rows = [...document.querySelectorAll('[role=option]')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim()); return rows.length > 0 ? rows : null; })()`,
+      8000,
+    );
+    console.log('INFO rows', JSON.stringify(rows));
+    check(
+      '/resume lists the session from before the clear',
+      left?.sessionId === before && rows?.length === 1 && rows[0].startsWith(left.title) && /\d\d:\d\d/.test(rows[0]),
+      JSON.stringify(rows),
+    );
+    await shot('c5-resume-cleared');
+    await chord({ key: 'Enter', code: 'Enter' });
+    await sleep(1500);
+    const shownId = panesOf(activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).root)[0].content
+      .conversationId;
+    const reopened = (await freshState()).conversations.find((c) => c.id === shownId);
+    check(
+      'the session from before the clear opens in place',
+      shownId !== conversationId && reopened?.providerSessionId === before,
+      JSON.stringify(reopened),
+    );
+    await waitFor(
+      'its earlier messages are shown',
+      `(document.querySelector('.conversation .scroller')?.innerText ?? '').toLowerCase().includes('banana')`,
+      15000,
+    );
+    await shot('c6-cleared-session-reopened');
   } else if (phase === 'onefolder') {
     const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
     const workspacesDir = path.join(otherDir, 'workspaces');

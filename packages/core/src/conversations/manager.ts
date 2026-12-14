@@ -331,6 +331,7 @@ class Runtime {
   readonly loading: Promise<void>;
   interruptedItem: string | null = null;
   resetInTurn = false;
+  leftSession: string | null = null;
   readonly dismissedReminders = new Set<string>();
   reminderPieces: string[] = [];
   reminderSession: SessionHandle | null = null;
@@ -943,15 +944,29 @@ export class ConversationManager implements ConversationService {
       ...session,
       worktree: null,
     }));
+    const listed = new Set(own.map((session) => session.sessionId));
+    const cleared = (
+      await Promise.all(
+        this.#workspace.state.conversations
+          .filter((conversation) => conversation.projectId === project.id)
+          .flatMap((conversation) =>
+            conversation.clearedSessionIds
+              .filter((sessionId) => !listed.has(sessionId))
+              .map((sessionId) => this.#options.provider.sessionInfo(sessionId, conversation.cwd)),
+          ),
+      )
+    )
+      .filter((session) => session !== null)
+      .map((session) => ({ ...session, worktree: null }));
     const folder = project.worktree === null ? ((await this.#options.worktreesFolder?.(project.id)) ?? null) : null;
     if (folder === null) {
-      return own;
+      return [...own, ...cleared];
     }
     const present = new Set(this.#workspace.state.projects.map((candidate) => candidate.rootPath));
     const left = (await this.#options.provider.listSessionsIn(folder))
       .filter((session) => !present.has(session.directory))
       .map(({ directory, ...session }) => ({ ...session, worktree: path.basename(directory) }));
-    return [...own, ...left];
+    return [...own, ...cleared, ...left];
   }
 
   async fork(
@@ -980,6 +995,7 @@ export class ConversationManager implements ConversationService {
       lastActiveAt: this.#options.now(),
       coordinatorId: null,
       remoteControlSessionId: null,
+      clearedSessionIds: [],
     };
     await this.#workspace.update(
       (state) => placeConversation(state, { newId: this.#options.newId }, conversationId, created, placement).events,
@@ -1070,6 +1086,7 @@ export class ConversationManager implements ConversationService {
             lastActiveAt: info.lastActiveAt,
             coordinatorId: null,
             remoteControlSessionId: null,
+            clearedSessionIds: [],
           },
         },
       ];
@@ -1534,10 +1551,20 @@ export class ConversationManager implements ConversationService {
         if (runtime.status.activity === 'starting') {
           this.#setStatus(runtime, { ...runtime.status, activity: 'running' });
         }
+        const left = runtime.leftSession;
+        runtime.leftSession = null;
         void this.#updateConversation(runtime.id, (current) =>
           current.providerSessionId === sessionId && current.forkAt === null
             ? current
-            : { ...current, providerSessionId: sessionId, forkAt: null },
+            : {
+                ...current,
+                providerSessionId: sessionId,
+                forkAt: null,
+                clearedSessionIds:
+                  left === null || left === sessionId || current.clearedSessionIds.includes(left)
+                    ? current.clearedSessionIds
+                    : [...current.clearedSessionIds, left],
+              },
         ).catch(() => undefined);
       },
       configured: (agent) => {
@@ -1572,6 +1599,9 @@ export class ConversationManager implements ConversationService {
       reset: () => {
         if (isCurrent()) {
           runtime.resetInTurn = true;
+          runtime.leftSession =
+            this.#workspace.state.conversations.find((conversation) => conversation.id === runtime.id)
+              ?.providerSessionId ?? null;
           this.#cancelRequests(runtime);
           runtime.apply({ type: 'reset', items: [] });
           this.#setStatus(runtime, { suggestion: null });

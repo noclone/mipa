@@ -24,6 +24,7 @@ const conversation = (id: string, lastActiveAt: number, changes: Partial<Convers
   lastActiveAt,
   coordinatorId: null,
   remoteControlSessionId: null,
+  clearedSessionIds: [],
   ...changes,
 });
 

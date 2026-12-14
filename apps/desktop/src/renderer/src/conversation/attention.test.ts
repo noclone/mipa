@@ -38,6 +38,7 @@ const conversation = (conversationId: string, projectId: string): Conversation =
   lastActiveAt: 0,
   coordinatorId: null,
   remoteControlSessionId: null,
+  clearedSessionIds: [],
 });
 
 const tab = (tabId: string, conversations: string[], zoomed: number | null = null): Tab => {

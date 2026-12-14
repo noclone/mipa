@@ -57,6 +57,7 @@ const conversation: Conversation = {
   lastActiveAt: 1234,
   coordinatorId: null,
   remoteControlSessionId: null,
+  clearedSessionIds: [],
 };
 
 const conversationTab: Tab = {
@@ -135,7 +136,7 @@ describe('loadWorkspace', () => {
   it('writes the agreed format', () => {
     expect(JSON.parse(serializeWorkspace(sample()))).toEqual({
       format: 'mipa-workspace',
-      version: 18,
+      version: 19,
       workspace: {
         projects: [
           {
@@ -198,6 +199,7 @@ describe('loadWorkspace', () => {
             lastActiveAt: 1234,
             coordinatorId: null,
             remoteControlSessionId: null,
+            clearedSessionIds: [],
           },
         ],
         settings: {
@@ -385,6 +387,17 @@ describe('loadWorkspace', () => {
     const loaded = await loadWorkspace(filePath);
     expect(loaded.status).toBe('loaded');
     expect(loaded.state.settings.resumeAfterRestart).toBe(true);
+  });
+
+  it('reads a version 18 file, whose conversations left no session with a clear', async () => {
+    const saved = JSON.parse(serializeWorkspace(sample()));
+    for (const conversation of saved.workspace.conversations) {
+      delete conversation.clearedSessionIds;
+    }
+    await writeRaw({ ...saved, version: 18 });
+    const loaded = await loadWorkspace(filePath);
+    expect(loaded.status).toBe('loaded');
+    expect(loaded.state.conversations.map((conversation) => conversation.clearedSessionIds)).toEqual([[]]);
   });
 
   it('reads a version 17 file, whose settings prevent sleep while agents work', async () => {
@@ -631,7 +644,7 @@ describe('loadWorkspace', () => {
   });
 
   it('refuses a file from a newer mipa and leaves it untouched', async () => {
-    const newer = JSON.stringify({ format: 'mipa-workspace', version: 19, workspace: {} });
+    const newer = JSON.stringify({ format: 'mipa-workspace', version: 20, workspace: {} });
     await writeRaw(newer);
     await expect(loadWorkspace(filePath)).rejects.toBeInstanceOf(NewerWorkspaceFormatError);
     expect(await readFile(filePath, 'utf8')).toBe(newer);

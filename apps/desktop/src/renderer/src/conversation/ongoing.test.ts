@@ -36,6 +36,7 @@ const conversation = (
   lastActiveAt,
   coordinatorId: null,
   remoteControlSessionId: null,
+  clearedSessionIds: [],
 });
 
 const tab = (tabId: string, conversations: string[]): Tab => {
@@ -210,6 +211,7 @@ describe('ongoingTree', () => {
     ...conversation(conversationId, projectId, 0, name),
     coordinatorId: coordinatorId as ConversationId,
     remoteControlSessionId: null,
+    clearedSessionIds: [],
   });
   const worktree = (projectId: string, name: string, tabs: Tab[]): Project => ({
     ...project,

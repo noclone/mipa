@@ -22,6 +22,7 @@ const conversation = (remoteControlSessionId: string | null): Conversation => ({
   lastActiveAt: 0,
   coordinatorId: null,
   remoteControlSessionId,
+  clearedSessionIds: [],
 });
 
 const status = (remoteControl: RemoteControlStatus | null): ConversationStatus => ({

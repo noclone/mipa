@@ -162,6 +162,7 @@ export const Conversation = z.object({
   lastActiveAt: z.number().int().nonnegative(),
   coordinatorId: ConversationId.nullable().default(null),
   remoteControlSessionId: z.string().min(1).nullable().default(null),
+  clearedSessionIds: z.array(z.string().min(1)).default([]),
 });
 export type Conversation = z.infer<typeof Conversation>;
 

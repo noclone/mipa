@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import {
   type CanUseTool,
   createSdkMcpServer,
+  getSessionInfo,
   getSessionMessages,
   listSessions,
   type McpServerConfig,
@@ -60,6 +61,7 @@ export interface ClaudeProviderOptions {
 export interface TranscriptFiles {
   sessions(directory: string): Promise<ProviderSessionInfo[]>;
   sessionsIn(folder: string): Promise<FolderSessionInfo[]>;
+  session(sessionId: string, directory: string): Promise<ProviderSessionInfo | null>;
   messages(sessionId: string): Promise<unknown[]>;
   subagents(sessionId: string): Promise<SubagentTranscript[]>;
   notifications(sessionId: string): Promise<TaskNotification[]>;
@@ -86,6 +88,12 @@ const sdkTranscriptFiles = (configDir: string): TranscriptFiles => {
           (await sessionDirectoriesIn(configDir, folder)).map((directory) => sessionsOf(directory, true)),
         )
       ).flat(),
+    session: async (sessionId, directory) => {
+      const session = await getSessionInfo(sessionId, { dir: directory });
+      return session === undefined
+        ? null
+        : { sessionId: session.sessionId, title: session.summary, lastActiveAt: session.lastModified };
+    },
     messages: (sessionId) => getSessionMessages(sessionId, { sessionStore: store }),
     subagents: (sessionId) => readSubagentTranscripts(configDir, sessionId),
     notifications: (sessionId) => readTaskNotifications(configDir, sessionId),
@@ -582,6 +590,10 @@ export class ClaudeProvider implements AgentProvider {
 
   listSessionsIn(folder: string): Promise<FolderSessionInfo[]> {
     return this.#transcripts.sessionsIn(folder);
+  }
+
+  sessionInfo(sessionId: string, directory: string): Promise<ProviderSessionInfo | null> {
+    return this.#transcripts.session(sessionId, directory);
   }
 
   async history(sessionId: string, upTo: string | null): Promise<ProviderHistory> {

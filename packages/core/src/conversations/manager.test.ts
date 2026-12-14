@@ -586,6 +586,25 @@ describe('ConversationManager', () => {
     expect(items.map((item) => item.kind)).toEqual(['user', 'turn']);
   });
 
+  it('keeps the sessions a fresh context leaves, and only those', async () => {
+    const { manager, provider, conversationId, conversation } = await setup();
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await manager.prompt(conversationId, textPrompt('hi'));
+    provider.last.listener.started({ sessionId: 'first', model: null });
+    await settle();
+    provider.last.listener.started({ sessionId: 'forked', model: null });
+    await settle();
+    expect(conversation()?.clearedSessionIds).toEqual([]);
+    provider.last.listener.reset();
+    provider.last.listener.started({ sessionId: 'second', model: null });
+    await settle();
+    provider.last.listener.started({ sessionId: 'second', model: null });
+    provider.last.listener.reset();
+    provider.last.listener.started({ sessionId: 'third', model: null });
+    await settle();
+    expect(conversation()).toMatchObject({ providerSessionId: 'third', clearedSessionIds: ['forked', 'second'] });
+  });
+
   it('keeps the turn row when the agent goes on working after a fresh context', async () => {
     const { manager, provider, conversationId } = await setup();
     await manager.prompt(conversationId, textPrompt('implement the plan'));
@@ -949,6 +968,39 @@ describe('ConversationManager', () => {
     ]);
   });
 
+  it('lists the sessions its conversations left with a fresh context under their project, and imports them', async () => {
+    const { manager, provider, workspace, projectId, conversation } = await setup();
+    const current = conversation();
+    if (current === undefined) {
+      throw new Error('missing conversation');
+    }
+    await workspace.update(() => [
+      {
+        type: 'conversation.updated',
+        conversation: { ...current, providerSessionId: 'now', clearedSessionIds: ['before', 'listed', 'lost'] },
+      },
+    ]);
+    const asked: string[] = [];
+    provider.sessionInfo = async (sessionId, directory) => {
+      asked.push(`${sessionId} ${directory}`);
+      return sessionId === 'before' ? { sessionId, title: 'Before the clear', lastActiveAt: 30 } : null;
+    };
+    provider.listSessions = async (directory) =>
+      directory === '/work/app' ? [{ sessionId: 'listed', title: 'Outside mipa', lastActiveAt: 10 }] : [];
+    expect(await manager.listExternal()).toEqual([
+      { projectId, sessionId: 'before', title: 'Before the clear', lastActiveAt: 30, worktree: null },
+      { projectId, sessionId: 'listed', title: 'Outside mipa', lastActiveAt: 10, worktree: null },
+    ]);
+    expect(asked).toEqual(['before /work/app', 'lost /work/app']);
+    const { conversationId } = await manager.importSession(projectId, 'before');
+    expect(workspace.state.conversations.find((candidate) => candidate.id === conversationId)).toMatchObject({
+      projectId,
+      providerSessionId: 'before',
+      summary: 'Before the clear',
+    });
+    expect((await manager.listExternal()).map((session) => session.sessionId)).toEqual(['listed']);
+  });
+
   it('lists the Claude sessions of the deleted worktrees of a project under that project', async () => {
     const { manager, provider, workspace, projectId } = await setup({
       worktreesFolder: async (id) => (id === projectId ? '/trees/app' : null),
@@ -1013,6 +1065,7 @@ describe('ConversationManager', () => {
       lastActiveAt: 10,
       coordinatorId: null,
       remoteControlSessionId: null,
+      clearedSessionIds: [],
     });
     const project = workspace.state.projects.find((candidate) => candidate.id === projectId);
     const tab = project?.tabs.find((candidate) => candidate.id === project.activeTabId);

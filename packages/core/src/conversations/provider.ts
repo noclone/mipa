@@ -153,4 +153,5 @@ export interface AgentProvider {
   latestForkPoint(sessionId: string): Promise<string | null>;
   listSessions(directory: string): Promise<ProviderSessionInfo[]>;
   listSessionsIn(folder: string): Promise<FolderSessionInfo[]>;
+  sessionInfo(sessionId: string, directory: string): Promise<ProviderSessionInfo | null>;
 }

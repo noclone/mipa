@@ -28,6 +28,7 @@ const conversation = (conversationId: string, projectId: string): Conversation =
   lastActiveAt: 0,
   coordinatorId: null,
   remoteControlSessionId: null,
+  clearedSessionIds: [],
 });
 
 const state: WorkspaceState = {
