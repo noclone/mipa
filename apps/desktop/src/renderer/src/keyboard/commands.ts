@@ -18,8 +18,10 @@ import { addProjectFromPicker } from '../core/add-project';
 import type { CoreConnection } from '../core/connection';
 import { activeProject, activeTab } from '../core/selectors';
 import type { TerminalHosts } from '../core/terminal-hosts';
+import { lastCommandCopy } from '../core/terminal-last-command';
 import { type ExplorerPanel, panelViewHasFocus } from '../explorer/explorer-panel';
 import type { TabLabels } from '../ui/tab-labels';
+import type { Toasts } from '../ui/toasts';
 import type { OverlayKind, UiState } from '../ui/ui-state';
 import type { WorktreeActions } from '../worktrees/worktree-actions';
 import { worktreeCommands } from '../worktrees/worktree-commands';
@@ -78,6 +80,7 @@ export interface CommandServices {
   readonly explorer: ExplorerPanel;
   readonly conversations: ConversationHosts;
   readonly worktrees: WorktreeActions;
+  readonly toasts: Toasts;
 }
 
 const DIRECTIONS: readonly { direction: FocusDirection; key: Chord; where: string; towards: string }[] = [
@@ -100,6 +103,7 @@ export const createCommands = ({
   explorer,
   conversations,
   worktrees,
+  toasts,
 }: CommandServices): Command[] => {
   const request = core.request;
 
@@ -421,6 +425,29 @@ export const createCommands = ({
         if (pane?.content.kind === 'terminal') {
           terminals.acquire(pane.content.terminalId).requestFind();
         }
+      },
+    },
+    {
+      commandId: 'terminal.copyLastOutput',
+      title: 'Copy the output of the last command',
+      scope: 'terminal',
+      defaults: ['Ctrl+Shift+o'],
+      available: (target) => target.pane?.content.kind === 'terminal',
+      run: async ({ pane }) => {
+        if (pane?.content.kind !== 'terminal') {
+          return;
+        }
+        const result = await request('terminal.commands', { terminalId: pane.content.terminalId, limit: 1 }).catch(
+          ignore,
+        );
+        if (result === undefined) {
+          return;
+        }
+        const { text, toast } = lastCommandCopy(result);
+        if (text !== null) {
+          await navigator.clipboard.writeText(text);
+        }
+        toasts.show(toast);
       },
     },
     ...(

@@ -20,6 +20,7 @@ import { corePidPath, coreSocketPath, type DaemonPaths } from './paths';
 import { type LoadedWorkspace, loadWorkspace, WorkspaceStore } from './persistence';
 import { type BridgeClient, createRemoteControl, type RemoteConversations } from './remote-control';
 import { type CoreServer, listen } from './server';
+import { writeShellIntegration } from './shell-integration';
 import { SleepGuard, type SleepInhibitor } from './sleep/sleep-guard';
 import { systemdInhibitor } from './sleep/systemd-inhibitor';
 import { TerminalHistoryStore } from './terminal-history';
@@ -108,7 +109,13 @@ export const startDaemon = async (
     });
     workspace.subscribe((change) => store.schedule(change.state));
     const terminalHistory = new TerminalHistoryStore(path.join(paths.stateDir, 'terminals'), { log });
-    const terminals = new TerminalManager(workspace, { log, restoredScreens: await terminalHistory.take() });
+    const shellIntegrationDirectory = path.join(paths.runtimeDir, 'shell-integration');
+    await writeShellIntegration(shellIntegrationDirectory);
+    const terminals = new TerminalManager(workspace, {
+      log,
+      restoredScreens: await terminalHistory.take(),
+      shellIntegrationDirectory,
+    });
     terminals.start();
     const interruptions = new InterruptionLog(path.join(paths.stateDir, 'interruptions.json'), {
       newId: randomUUID,

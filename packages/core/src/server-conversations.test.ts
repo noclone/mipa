@@ -34,6 +34,7 @@ const noTerminals: TerminalService = {
   input: () => undefined,
   resize: () => undefined,
   screenText: () => '',
+  commands: () => ({ reported: false, commands: [] }),
   statuses: () => new Map(),
   subscribeStatus: () => () => undefined,
 };

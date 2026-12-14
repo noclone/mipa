@@ -6,6 +6,7 @@ import {
   layoutPanes,
   type PaneId,
   type ProjectId,
+  type TerminalCommand,
   type TerminalId,
   type TerminalStatus,
   type WorkspaceState,
@@ -15,6 +16,8 @@ import { Terminal as HeadlessTerminal } from '@xterm/headless';
 import * as pty from 'node-pty';
 import { childEnvironment } from './environment';
 import { CommandError } from './errors';
+import { integratedEnvironment } from './shell-integration';
+import { CommandTracker } from './terminal-commands';
 import type { SavedScreen } from './terminal-history';
 import type { Workspace } from './workspace';
 
@@ -40,6 +43,11 @@ export interface TerminalInspection {
   readonly foregroundProcess: string | null;
 }
 
+export interface TerminalCommands {
+  readonly reported: boolean;
+  readonly commands: TerminalCommand[];
+}
+
 export interface TerminalService {
   inspect(terminalId: TerminalId): Promise<TerminalInspection>;
   attach(terminalId: TerminalId, client: TerminalClient): TerminalSnapshot;
@@ -48,6 +56,7 @@ export interface TerminalService {
   input(terminalId: TerminalId, data: string): void;
   resize(terminalId: TerminalId, cols: number, rows: number): void;
   screenText(terminalId: TerminalId, maxLines: number): string;
+  commands(terminalId: TerminalId, limit: number): TerminalCommands;
   statuses(): ReadonlyMap<TerminalId, TerminalStatus>;
   subscribeStatus(listener: TerminalStatusListener): () => void;
 }
@@ -66,6 +75,7 @@ export interface TerminalManagerOptions {
   readonly log?: (message: string) => void;
   readonly statusIntervalMs?: number;
   readonly restoredScreens?: ReadonlyMap<TerminalId, SavedScreen>;
+  readonly shellIntegrationDirectory?: string;
 }
 
 export const defaultShell = (env: NodeJS.ProcessEnv = process.env): ShellCommand => {
@@ -153,6 +163,7 @@ class TerminalSession {
     allowProposedApi: true,
   });
   readonly #serializer = new SerializeAddon();
+  readonly #tracker: CommandTracker;
   readonly #clients = new Set<TerminalClient>();
   readonly #holds = new Set<object>();
   readonly #screenHold = {};
@@ -163,6 +174,7 @@ class TerminalSession {
   constructor(id: TerminalId) {
     this.id = id;
     this.#screen.loadAddon(this.#serializer);
+    this.#tracker = new CommandTracker(this.#screen);
   }
 
   start(shell: ShellCommand, cwd: string, env: Record<string, string>, onExit: () => void): void {
@@ -234,6 +246,10 @@ class TerminalSession {
     return lines.join('\n');
   }
 
+  commands(limit: number): TerminalCommands {
+    return { reported: this.#tracker.reported, commands: this.#tracker.commands(limit) };
+  }
+
   async inspect(): Promise<TerminalInspection> {
     const status = await this.readStatus();
     return { foregroundProcess: status?.foregroundProcess ?? null };
@@ -258,6 +274,7 @@ class TerminalSession {
     const child = this.#process;
     this.#process = null;
     child?.kill();
+    this.#tracker.dispose();
     this.#screen.dispose();
   }
 
@@ -308,6 +325,7 @@ export class TerminalManager implements TerminalService {
   readonly #statusListeners = new Set<TerminalStatusListener>();
   readonly #statusIntervalMs: number;
   readonly #restoredScreens: Map<TerminalId, SavedScreen>;
+  readonly #shellIntegrationDirectory: string | null;
   #statusTimer: NodeJS.Timeout | null = null;
   #refreshing = false;
   #unsubscribe: (() => void) | null = null;
@@ -321,6 +339,7 @@ export class TerminalManager implements TerminalService {
     this.#log = options.log ?? ((message) => console.error(message));
     this.#statusIntervalMs = options.statusIntervalMs ?? STATUS_INTERVAL_MS;
     this.#restoredScreens = new Map(options.restoredScreens);
+    this.#shellIntegrationDirectory = options.shellIntegrationDirectory ?? null;
   }
 
   start(): void {
@@ -382,6 +401,10 @@ export class TerminalManager implements TerminalService {
 
   screenText(terminalId: TerminalId, maxLines: number): string {
     return this.#session(terminalId).screenText(maxLines);
+  }
+
+  commands(terminalId: TerminalId, limit: number): TerminalCommands {
+    return this.#session(terminalId).commands(limit);
   }
 
   statuses(): ReadonlyMap<TerminalId, TerminalStatus> {
@@ -446,10 +469,13 @@ export class TerminalManager implements TerminalService {
     }
     for (const [terminalId, { cwd, projectId }] of wanted) {
       if (!this.#sessions.has(terminalId)) {
+        const env = terminalEnvironment({ ...this.#baseEnv, ...agentOfProject(state, projectId).env });
         this.#spawn(
           terminalId,
           cwd,
-          terminalEnvironment({ ...this.#baseEnv, ...agentOfProject(state, projectId).env }),
+          this.#shellIntegrationDirectory === null
+            ? env
+            : integratedEnvironment(this.#shell, env, this.#shellIntegrationDirectory),
         );
       }
     }

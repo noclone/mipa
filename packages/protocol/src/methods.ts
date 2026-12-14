@@ -81,6 +81,7 @@ import {
   WorktreeSettings,
 } from './model';
 import { AbsolutePath, Index, Name } from './primitives';
+import { MAX_TERMINAL_COMMANDS, TerminalCommand } from './terminal-status';
 import {
   CleanupReport,
   CreateWorktreeRequest,
@@ -663,6 +664,13 @@ export const methods = {
   'terminal.input': {
     params: z.object({ terminalId: TerminalId, data: z.string().min(1) }),
     result: Empty,
+  },
+  'terminal.commands': {
+    params: z.object({
+      terminalId: TerminalId,
+      limit: z.number().int().min(1).max(MAX_TERMINAL_COMMANDS).default(1),
+    }),
+    result: z.object({ reported: z.boolean(), commands: z.array(TerminalCommand) }),
   },
   'worktree.context': {
     params: z.object({ parentId: ProjectId }),

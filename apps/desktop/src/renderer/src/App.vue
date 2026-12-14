@@ -71,6 +71,7 @@ const commands = createCommands({
   explorer: explorerPanel,
   conversations,
   worktrees: worktreeActions,
+  toasts,
 });
 const keybindings = createKeybindings(window.mipa.keybindings, commands);
 provide(CoreConnectionKey, core);

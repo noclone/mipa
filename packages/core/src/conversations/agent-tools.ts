@@ -3,11 +3,13 @@ import {
   type ConversationId,
   type LayoutNode,
   layoutPanes,
+  MAX_TERMINAL_COMMANDS,
   PaneId,
   type PaneNode,
   type Project,
   type ProjectId,
   SplitId,
+  type TerminalCommand,
   TerminalId,
   type WorkspaceEvent,
   type WorkspaceState,
@@ -15,9 +17,10 @@ import {
 } from '@mipa/protocol';
 import { z } from 'zod';
 import { findConversationPane, requireConversation } from '../conversation-commands';
+import { CommandError } from '../errors';
 import { splitPane } from '../layout';
 import { newTab, requireProject, tabUpdated } from '../tabs';
-import type { TerminalService } from '../terminals';
+import type { TerminalCommands, TerminalService } from '../terminals';
 import type { Workspace } from '../workspace';
 
 export interface AgentTool {
@@ -168,6 +171,60 @@ const setupScriptOwner = (state: WorkspaceState, conversationId: ConversationId)
 const SETUP_SCRIPT_USE =
   'When mipa creates a git worktree of the project and setup is not skipped, it runs the script in a "Setup" terminal of the worktree, from its root, with MIPA_ROOT_PATH (the main checkout), MIPA_WORKTREE_PATH and MIPA_WORKSPACE_NAME set. A new worktree only has the files git tracks: the script brings what the project needs that git ignores, such as installed dependencies (npm ci, uv sync) or ignored instruction files copied from the main checkout (cp "$MIPA_ROOT_PATH/CLAUDE.md" .).';
 
+export const ownTabTerminal = (state: WorkspaceState, conversationId: ConversationId): TerminalId => {
+  const shown = findConversationPane(state, conversationId);
+  const panes = shown === null ? [] : layoutPanes(shown.location.tab.root);
+  const recency = shown === null ? [] : [...shown.location.tab.panesByRecency].reverse();
+  for (const paneId of recency) {
+    const pane = panes.find((candidate) => candidate.id === paneId);
+    if (pane?.content.kind === 'terminal') {
+      return pane.content.terminalId;
+    }
+  }
+  throw new CommandError(
+    'not_found',
+    'your tab has no terminal: pass the terminalId of another terminal, from get_workspace, or open one with open_terminal',
+  );
+};
+
+const lastLines = (output: string, lines: number): { text: string; left: number } => {
+  const all = output.split('\n');
+  return all.length <= lines
+    ? { text: output, left: 0 }
+    : { text: all.slice(-lines).join('\n'), left: all.length - lines };
+};
+
+const describeCommand = (command: TerminalCommand, lines: number): string => {
+  const { text, left } = lastLines(command.output, lines);
+  const parts = [`$ ${command.command ?? '(command line unknown)'}`];
+  if (command.truncated) {
+    parts.push('(the start of the output left the terminal history)');
+  }
+  if (left > 0) {
+    parts.push(`(${left} earlier lines left out)`);
+  }
+  if (text !== '') {
+    parts.push(text);
+  }
+  parts.push(
+    command.running
+      ? '[still running]'
+      : command.exitCode === null
+        ? '[exit code unknown]'
+        : `[exit code ${command.exitCode}]`,
+  );
+  return parts.join('\n');
+};
+
+export const describeCommands = (result: TerminalCommands, lines: number): string => {
+  if (result.commands.length > 0) {
+    return result.commands.map((command) => describeCommand(command, lines)).join('\n\n');
+  }
+  return result.reported
+    ? '(no command has run in this terminal yet)'
+    : '(the shell of this terminal does not report its commands: read its lines instead)';
+};
+
 export const createAgentTools = (services: AgentToolServices, conversationId: ConversationId): AgentTool[] => [
   defineTool({
     name: 'get_workspace',
@@ -231,14 +288,22 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
   defineTool({
     name: 'read_terminal',
     description:
-      'Read the text on the screen of a mipa terminal: the last lines, including scrollback, without colours. Terminal ids come from get_workspace or open_terminal.',
+      'Read a mipa terminal, without colours. Without commands, it returns the last lines of the screen, scrollback included. With commands, it returns the last commands run in the terminal, each with its command line, its whole output and its exit code (zsh terminals report their commands, other shells do not). When you asked the user to run a command, read its output here instead of asking them to paste it. Without terminalId, it reads the terminal used last in your tab; ids of other terminals come from get_workspace or open_terminal.',
     input: {
-      terminalId: z.string().min(1),
+      terminalId: z.string().min(1).optional(),
       lines: z.number().int().min(1).max(MAX_SCREEN_LINES).default(DEFAULT_SCREEN_LINES),
+      commands: z.number().int().min(1).max(MAX_TERMINAL_COMMANDS).optional(),
     },
     readOnly: true,
-    run: async ({ terminalId, lines }) => {
-      const text = services.terminals.screenText(TerminalId.parse(terminalId), lines);
+    run: async ({ terminalId, lines, commands }) => {
+      const terminal =
+        terminalId === undefined
+          ? ownTabTerminal(services.workspace.state, conversationId)
+          : TerminalId.parse(terminalId);
+      if (commands !== undefined) {
+        return describeCommands(services.terminals.commands(terminal, commands), lines);
+      }
+      const text = services.terminals.screenText(terminal, lines);
       return text === '' ? '(the screen is empty)' : text;
     },
   }),

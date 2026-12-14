@@ -12,7 +12,13 @@ import { CommandError } from './errors';
 import { FileManager } from './files';
 import { GitManager } from './git';
 import { type CoreServer, listen } from './server';
-import type { TerminalClient, TerminalService, TerminalSnapshot, TerminalStatusListener } from './terminals';
+import type {
+  TerminalClient,
+  TerminalCommands,
+  TerminalService,
+  TerminalSnapshot,
+  TerminalStatusListener,
+} from './terminals';
 import { Workspace } from './workspace';
 import { WorktreeService } from './worktrees/service';
 
@@ -64,6 +70,14 @@ class FakeTerminals implements TerminalService {
   screenText(terminalId: TerminalId): string {
     this.#require(terminalId);
     return 'screen';
+  }
+
+  commands(terminalId: TerminalId, limit: number): TerminalCommands {
+    this.#require(terminalId);
+    return {
+      reported: true,
+      commands: [{ command: `last ${limit}`, output: 'out', exitCode: 0, running: false, truncated: false }],
+    };
   }
 
   readonly statusListeners = new Set<TerminalStatusListener>();
@@ -184,6 +198,10 @@ describe('terminal methods over the socket', () => {
     await client.request('terminal.resize', { terminalId: known, cols: 120, rows: 40 });
     await client.request('terminal.detach', { terminalId: known });
     expect(await client.request('terminal.inspect', { terminalId: known })).toEqual({ foregroundProcess: 'vim' });
+    expect(await client.request('terminal.commands', { terminalId: known, limit: 3 })).toEqual({
+      reported: true,
+      commands: [{ command: 'last 3', output: 'out', exitCode: 0, running: false, truncated: false }],
+    });
     expect(terminals.calls).toEqual(['input known ls\r', 'resize known 120x40', 'detach known']);
   });
 

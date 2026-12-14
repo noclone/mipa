@@ -101,7 +101,12 @@ export const useContextMenus = (): ContextMenus => {
       );
       open(event, [
         ...(pane.content.kind === 'terminal'
-          ? [...entry('terminal.copy', at), ...entry('terminal.paste', at), 'separator' as const]
+          ? [
+              ...entry('terminal.copy', at),
+              ...entry('terminal.copyLastOutput', at),
+              ...entry('terminal.paste', at),
+              'separator' as const,
+            ]
           : []),
         ...(pane.content.kind === 'launcher' ? [...entry('pane.openTerminal', at), 'separator' as const] : []),
         ...(pane.content.kind === 'conversation'

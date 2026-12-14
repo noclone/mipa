@@ -3156,6 +3156,47 @@ try {
     await waitFor('the first shell ran', shown('before-restart-42'), 15000);
     await shot('t1-before-restart');
 
+    const commandsSession = await coreSession();
+    const reported = await commandsSession.call('terminal.commands', { terminalId, limit: 1 });
+    commandsSession.close();
+    check(
+      'the core reports the last command with its output and exit code',
+      reported.reported &&
+        reported.commands[0]?.command?.startsWith('for i in $(seq 1 200)') &&
+        reported.commands[0]?.output.endsWith('scroll-line-200\nbefore-restart-42') &&
+        reported.commands[0]?.exitCode === 0,
+      JSON.stringify({ ...reported, commands: reported.commands.map((c) => ({ ...c, output: c.output.slice(-80) })) }),
+    );
+    const terminalBox = await evaluate(
+      `(() => { const r = document.querySelector('.xterm-screen').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    await click(terminalBox.x, terminalBox.y);
+    await chord({ key: 'O', code: 'KeyO', ctrl: true, shift: true });
+    await waitFor(
+      'a toast tells the output was copied',
+      `[...document.querySelectorAll('.toast .title')].some((t) => t.innerText.startsWith('Copied the output of for i in'))`,
+      5000,
+    );
+    const copied = await evaluate('navigator.clipboard.readText()');
+    check(
+      'the clipboard holds the command line and its output',
+      copied.startsWith('$ for i in $(seq 1 200)') && copied.endsWith('scroll-line-200\nbefore-restart-42'),
+      JSON.stringify(copied.slice(0, 80) + ' … ' + copied.slice(-40)),
+    );
+    await shot('t1b-copied-last-output');
+    await click(terminalBox.x, terminalBox.y, 'right');
+    await sleep(400);
+    const menuItems = await evaluate(
+      `[...document.querySelectorAll('[role=menu] .item')].map((i) => i.innerText.replace(/\\s+/g, ' ').trim())`,
+    );
+    check(
+      'the pane menu offers to copy the last output',
+      menuItems.some((item) => item.startsWith('Copy the output of the last command')),
+      JSON.stringify(menuItems),
+    );
+    await shot('t1c-pane-menu');
+    await chord({ key: 'Escape', code: 'Escape' });
+
     check('the core restarted after a clean stop', await restartCore('SIGTERM'));
     await waitFor('the old content is shown after the restart', shown('before-restart-42'), 20000);
     await waitFor('the restart separator is shown', shown(SEPARATOR), 5000);

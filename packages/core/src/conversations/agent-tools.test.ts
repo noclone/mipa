@@ -10,12 +10,13 @@ import {
 } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
 import { CommandError } from '../errors';
-import type { TerminalService } from '../terminals';
+import type { TerminalCommands, TerminalService } from '../terminals';
 import { Workspace } from '../workspace';
 import { WorktreeService } from '../worktrees/service';
 import { type AgentTool, createAgentTools } from './agent-tools';
 
 const terminalStatuses = new Map<TerminalId, TerminalStatus>();
+const terminalCommands = new Map<TerminalId, TerminalCommands>();
 
 const fakeTerminals: TerminalService = {
   inspect: async () => ({ foregroundProcess: null }),
@@ -29,6 +30,13 @@ const fakeTerminals: TerminalService = {
       throw new CommandError('not_found', `terminal ${terminalId} does not exist`);
     }
     return maxLines === 1 ? 'last' : maxLines === 2 ? '' : `screen of ${maxLines} lines`;
+  },
+  commands: (terminalId, limit) => {
+    const result = terminalCommands.get(terminalId);
+    if (result === undefined) {
+      throw new CommandError('not_found', `terminal ${terminalId} does not exist`);
+    }
+    return { reported: result.reported, commands: result.commands.slice(-limit) };
   },
   statuses: () => terminalStatuses,
   subscribeStatus: () => () => undefined,
@@ -164,6 +172,49 @@ describe('agent tools', () => {
     expect(await toolNamed('read_terminal').run({ terminalId: 'known', lines: 2 })).toBe('(the screen is empty)');
     await expect(toolNamed('read_terminal').run({ terminalId: 'ghost' })).rejects.toBeInstanceOf(CommandError);
     await expect(toolNamed('read_terminal').run({ terminalId: 'known', lines: 0 })).rejects.toThrow();
+  });
+
+  it('reads the last commands of a terminal, with their output and exit code', async () => {
+    const { toolNamed } = await setup();
+    const done = { command: 'npm test', output: 'ok\nall passed', exitCode: 1, running: false, truncated: false };
+    terminalCommands.set('known' as TerminalId, {
+      reported: true,
+      commands: [
+        { command: 'ls', output: 'a\nb\nc', exitCode: 0, running: false, truncated: true },
+        done,
+        { command: null, output: '', exitCode: null, running: true, truncated: false },
+      ],
+    });
+    expect(await toolNamed('read_terminal').run({ terminalId: 'known', commands: 1 })).toBe(
+      '$ (command line unknown)\n[still running]',
+    );
+    expect(await toolNamed('read_terminal').run({ terminalId: 'known', commands: 3, lines: 2 })).toBe(
+      [
+        '$ ls\n(the start of the output left the terminal history)\n(1 earlier lines left out)\nb\nc\n[exit code 0]',
+        '$ npm test\nok\nall passed\n[exit code 1]',
+        '$ (command line unknown)\n[still running]',
+      ].join('\n\n'),
+    );
+    terminalCommands.set('known' as TerminalId, { reported: true, commands: [] });
+    expect(await toolNamed('read_terminal').run({ terminalId: 'known', commands: 1 })).toBe(
+      '(no command has run in this terminal yet)',
+    );
+    terminalCommands.set('known' as TerminalId, { reported: false, commands: [] });
+    expect(await toolNamed('read_terminal').run({ terminalId: 'known', commands: 1 })).toMatch(/does not report/);
+  });
+
+  it('reads the terminal used last in its own tab when no terminal is named', async () => {
+    const { toolNamed, project } = await setup();
+    await expect(toolNamed('read_terminal').run({})).rejects.toThrow(/your tab has no terminal/);
+    const opened = JSON.parse(await toolNamed('open_terminal').run({ placement: 'right' })) as { terminalId: string };
+    const second = JSON.parse(await toolNamed('open_terminal').run({ placement: 'below' })) as { terminalId: string };
+    expect(project().tabs).toHaveLength(1);
+    terminalCommands.set(second.terminalId as TerminalId, {
+      reported: true,
+      commands: [{ command: 'pwd', output: '/work', exitCode: 0, running: false, truncated: false }],
+    });
+    expect(await toolNamed('read_terminal').run({ commands: 1 })).toBe('$ pwd\n/work\n[exit code 0]');
+    expect(opened.terminalId).not.toBe(second.terminalId);
   });
 
   it('describes a conversation that is not shown', async () => {

@@ -186,6 +186,7 @@ export const METHOD_EXPOSURE: MethodExposure = {
   'terminal.attach': excluded(STREAM),
   'terminal.detach': excluded(STREAM),
   'terminal.inspect': read('The foreground process of a terminal.'),
+  'terminal.commands': excluded('served by the read_terminal tool'),
   'terminal.input': write('Type text into a terminal, as keystrokes (end a command with "\\r").'),
   'terminal.resize': excluded('the size of a terminal follows its pane in the window'),
   'worktree.context': read('What the creation of a worktree of a project starts from: repository, default base.'),

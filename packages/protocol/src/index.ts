@@ -212,7 +212,7 @@ export {
 } from './model';
 export { AbsolutePath, Index, Name } from './primitives';
 export { applyEvent, emptyWorkspace, InvalidEventError } from './state';
-export { TerminalStatus } from './terminal-status';
+export { MAX_TERMINAL_COMMANDS, TerminalCommand, TerminalStatus } from './terminal-status';
 export { pendingTodos, todoOwner } from './todos';
 export {
   BranchAfterDelete,

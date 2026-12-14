@@ -112,6 +112,7 @@ const ownHandlers = ({
   todoImages,
 }: CoreServices): { [M in OwnHandlerName]: Handler<M> } => ({
   'terminal.inspect': ({ terminalId }) => terminals.inspect(terminalId),
+  'terminal.commands': ({ terminalId, limit }) => terminals.commands(terminalId, limit),
   'terminal.input': ({ terminalId, data }) => {
     terminals.input(terminalId, data);
     return {};
