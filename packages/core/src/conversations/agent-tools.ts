@@ -28,6 +28,7 @@ export interface AgentTool {
   readonly description: string;
   readonly input: z.ZodRawShape;
   readonly readOnly: boolean;
+  readonly alwaysLoad?: boolean;
   run(input: unknown): Promise<string>;
 }
 
@@ -50,6 +51,7 @@ export const defineTool = <Shape extends z.ZodRawShape>(tool: {
   description: string;
   input: Shape;
   readOnly: boolean;
+  alwaysLoad?: boolean;
   run(input: z.infer<z.ZodObject<Shape>>): Promise<string>;
 }): AgentTool => {
   const schema = z.object(tool.input);
@@ -232,6 +234,7 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
       'Describe the mipa workspace: projects, their tabs and panes, what each pane shows (terminals with their live directory and foreground process, agent conversations), and which pane shows you.',
     input: {},
     readOnly: true,
+    alwaysLoad: true,
     run: async () =>
       JSON.stringify(describeWorkspace(services.workspace.state, services.terminals, conversationId), null, 2),
   }),
@@ -249,6 +252,7 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
       'Open a new terminal in your project, started in the project root, without taking the focus from the user. It opens next to your pane ("right" or "below"), or in a new tab ("tab", also used when your conversation is not shown). Returns the ids of the terminal and its pane.',
     input: { placement: z.enum(['right', 'below', 'tab']).default('right') },
     readOnly: false,
+    alwaysLoad: true,
     run: async ({ placement }) => {
       const ids = {
         paneId: PaneId.parse(services.newId()),
@@ -295,6 +299,7 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
       commands: z.number().int().min(1).max(MAX_TERMINAL_COMMANDS).optional(),
     },
     readOnly: true,
+    alwaysLoad: true,
     run: async ({ terminalId, lines, commands }) => {
       const terminal =
         terminalId === undefined

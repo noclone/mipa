@@ -185,7 +185,7 @@ const toolServers = (tools: readonly AgentTool[]): { mcpServers?: Record<string,
                     return { content: [{ type: 'text', text: messageOf(error) }], isError: true };
                   }
                 },
-                { annotations: { readOnlyHint: agentTool.readOnly } },
+                { annotations: { readOnlyHint: agentTool.readOnly }, alwaysLoad: agentTool.alwaysLoad === true },
               ),
             ),
           }),

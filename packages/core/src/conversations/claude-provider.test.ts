@@ -1,4 +1,4 @@
-import type { CanUseTool, Options, query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { type CanUseTool, type Options, type query, type SDKUserMessage, tool } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentSettings,
   BackgroundTask,
@@ -7,7 +7,7 @@ import type {
   QuestionAnswer,
   TokenUsage,
 } from '@mipa/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ClaudeProvider, MISSING_EXECUTABLE, mcpServerOf, missingDirectory } from './claude-provider';
 import type {
   PermissionRequest,
@@ -17,6 +17,11 @@ import type {
   RateLimitWindow,
   TurnOutcome,
 } from './provider';
+
+vi.mock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => {
+  const sdk = await importOriginal<typeof import('@anthropic-ai/claude-agent-sdk')>();
+  return { ...sdk, tool: vi.fn(sdk.tool) };
+});
 
 class Channel<T> {
   readonly #queue: T[] = [];
@@ -792,6 +797,20 @@ describe('ClaudeProvider', () => {
     expect(Object.keys(options.mcpServers ?? {})).toEqual(['mipa']);
     expect(options.mcpServers?.mipa).toMatchObject({ type: 'sdk', name: 'mipa' });
     expect(options.allowedTools).toEqual(['mcp__mipa__look']);
+  });
+
+  it('keeps the tools marked to load always out of tool search', () => {
+    const { provider } = setup();
+    vi.mocked(tool).mockClear();
+    const tools = [
+      { name: 'look', description: 'Look', input: {}, readOnly: true, alwaysLoad: true, run: async () => '' },
+      { name: 'touch', description: 'Touch', input: {}, readOnly: false, run: async () => '' },
+    ];
+    provider.open({ ...sessionOptions, tools }, recordingListener().listener);
+    expect(vi.mocked(tool).mock.calls.map(([name, , , , extras]) => [name, extras?.alwaysLoad])).toEqual([
+      ['look', true],
+      ['touch', false],
+    ]);
   });
 
   it('adds no MCP server without tools', () => {

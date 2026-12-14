@@ -86,6 +86,15 @@ describe('agent tools', () => {
     ]);
   });
 
+  it('loads up front the tools that let an agent see and use the terminals', async () => {
+    const { tools } = await setup();
+    expect(tools.filter((tool) => tool.alwaysLoad === true).map((tool) => tool.name)).toEqual([
+      'get_workspace',
+      'open_terminal',
+      'read_terminal',
+    ]);
+  });
+
   it('gives the whole workspace state', async () => {
     const { toolNamed, workspace } = await setup();
     expect(JSON.parse(await toolNamed('get_state').run({}))).toEqual(workspace.state);
