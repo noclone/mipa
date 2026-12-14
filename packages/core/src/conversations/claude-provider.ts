@@ -28,6 +28,7 @@ import {
 } from './claude-files';
 import { buildHistory, ForkPointMissingError, type SubagentTranscript } from './claude-history';
 import { ClaudeTranscript } from './claude-transcript';
+import { startMcpSignIn } from './mcp-sign-in';
 import { promptContent } from './prompt-content';
 import type {
   AgentProvider,
@@ -202,6 +203,9 @@ const closedSession = (listener: ProviderListener, error: string): ProviderSessi
     mcpServers: async () => [],
     toggleMcp: async () => undefined,
     reconnectMcp: async () => undefined,
+    signInMcp: async () => {
+      throw new Error(error);
+    },
     close: () => undefined,
   };
 };
@@ -564,6 +568,7 @@ export class ClaudeProvider implements AgentProvider {
       reconnectMcp: async (name) => {
         await session.reconnectMcpServer(name);
       },
+      signInMcp: (name) => startMcpSignIn(session, name),
       close: () => {
         inbox.close();
         session.close();

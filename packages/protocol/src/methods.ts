@@ -371,6 +371,10 @@ export const methods = {
     params: z.object({ conversationId: ConversationId, name: z.string().min(1) }),
     result: Empty,
   },
+  'conversation.mcpSignIn': {
+    params: z.object({ conversationId: ConversationId, name: z.string().min(1) }),
+    result: z.object({ url: z.string().nullable() }),
+  },
   'conversation.clipboard': {
     params: z.object({ conversationId: ConversationId }),
     result: z.object({ entries: z.array(ClipboardEntry) }),
@@ -733,6 +737,7 @@ export const CONVERSATION_METHOD_NAMES = [
   'conversation.mcpServers',
   'conversation.mcpToggle',
   'conversation.mcpReconnect',
+  'conversation.mcpSignIn',
   'conversation.continueInterrupted',
   'restart.resume',
   'restart.dismiss',

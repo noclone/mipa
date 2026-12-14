@@ -7,6 +7,7 @@ import {
   nextPollDelay,
   POLL_MAX_MS,
   statusText,
+  stillSigningIn,
   summarySegments,
 } from './mcp-tray';
 
@@ -65,6 +66,8 @@ describe('statusText and displayName', () => {
     expect(statusText(server({ toolCount: 1 }))).toBe('1 tool');
     expect(statusText(server({ state: 'pending' }))).toBe('Connecting…');
     expect(statusText(server({ state: 'needsAuth' }))).toBe('Needs sign-in');
+    expect(statusText(server({ state: 'needsAuth' }), new Set(['docs']))).toBe('Waiting for sign-in in your browser…');
+    expect(statusText(server({ state: 'needsAuth' }), new Set(['other']))).toBe('Needs sign-in');
     expect(statusText(server({ state: 'failed', error: 'refused\nstack' }))).toBe('Failed: refused');
     expect(statusText(server({ state: 'failed', error: null }))).toBe('Failed');
     expect(statusText(server({ state: 'disabled' }))).toBe('Disabled');
@@ -80,5 +83,24 @@ describe('polling', () => {
     expect(nextPollDelay(null)).toBe(2000);
     expect(nextPollDelay(2000)).toBe(3000);
     expect(nextPollDelay(14000)).toBe(POLL_MAX_MS);
+  });
+
+  it('polls while a sign-in started from the tray waits for the browser', () => {
+    expect(needsPolling([server({ state: 'needsAuth' })])).toBe(false);
+    expect(needsPolling([server({ state: 'needsAuth' })], new Set(['docs']))).toBe(true);
+    expect(needsPolling([server({})], new Set(['docs']))).toBe(false);
+  });
+
+  it('keeps waiting only for the servers that still need a sign-in', () => {
+    expect(
+      stillSigningIn(
+        [
+          server({ name: 'a', state: 'needsAuth' }),
+          server({ name: 'b', state: 'connected' }),
+          server({ name: 'c', state: 'needsAuth' }),
+        ],
+        new Set(['a', 'b', 'gone']),
+      ),
+    ).toEqual(new Set(['a']));
   });
 });

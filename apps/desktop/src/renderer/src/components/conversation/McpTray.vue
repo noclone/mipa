@@ -8,6 +8,7 @@ import {
   nextPollDelay,
   POLL_GIVE_UP_MS,
   statusText,
+  stillSigningIn,
   summarySegments,
 } from '../../conversation/mcp-tray';
 import { useCore } from '../../core/connection';
@@ -30,6 +31,7 @@ const load = shallowRef<Load>({ kind: 'loading' });
 const showLoading = ref(false);
 const busy = ref<string | null>(null);
 const failures = ref<Readonly<Record<string, string>>>({});
+const signingIn = shallowRef<ReadonlySet<string>>(new Set());
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let pollDelay: number | null = null;
 let pollStarted: number | null = null;
@@ -49,13 +51,15 @@ const stopPolling = (): void => {
 
 const schedulePoll = (): void => {
   stopPolling();
-  if (!needsPolling(servers.value)) {
+  signingIn.value = stillSigningIn(servers.value, signingIn.value);
+  if (!needsPolling(servers.value, signingIn.value)) {
     pollDelay = null;
     pollStarted = null;
     return;
   }
   pollStarted ??= Date.now();
   if (Date.now() - pollStarted > POLL_GIVE_UP_MS) {
+    signingIn.value = new Set();
     return;
   }
   pollDelay = nextPollDelay(pollDelay);
@@ -117,6 +121,25 @@ const reconnect = (server: McpServer): void => {
       failures.value = { ...failures.value, [server.name]: 'Still failing after reconnecting.' };
     }
   });
+};
+
+const signIn = (server: McpServer): void => {
+  void act(
+    server,
+    async () => {
+      const { url } = await core.requestQuietly('conversation.mcpSignIn', {
+        conversationId: props.conversationId,
+        name: server.name,
+      });
+      if (url !== null) {
+        signingIn.value = new Set([...signingIn.value, server.name]);
+        pollDelay = null;
+        pollStarted = null;
+        window.mipa.openExternal(url);
+      }
+    },
+    'Couldn’t start the sign-in. Try again.',
+  );
 };
 
 const toggle = (server: McpServer): void => {
@@ -188,8 +211,12 @@ onBeforeUnmount(() => {
                 <span class="dot" :class="server.state" />
               </span>
               <span class="name" :title="server.name">{{ displayName(server) }}</span>
-              <span class="status" :class="{ failed: server.state === 'failed' }" :title="statusText(server)">
-                {{ statusText(server) }}
+              <span
+                class="status"
+                :class="{ failed: server.state === 'failed' }"
+                :title="statusText(server, signingIn)"
+              >
+                {{ statusText(server, signingIn) }}
               </span>
               <button
                 v-if="server.state === 'failed'"
@@ -199,6 +226,15 @@ onBeforeUnmount(() => {
                 @click="reconnect(server)"
               >
                 Reconnect
+              </button>
+              <button
+                v-if="server.state === 'needsAuth'"
+                type="button"
+                class="outline"
+                :disabled="busy !== null"
+                @click="signIn(server)"
+              >
+                Sign in
               </button>
               <button
                 type="button"

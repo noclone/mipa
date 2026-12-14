@@ -2,6 +2,7 @@ import { execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { startFakeMcpOAuth } from './fake-mcp-oauth.mjs';
 
 const [electron, appDir, runtimeBase, stateBase, userData, outDir, projectDir, configHome, otherDir, phase] =
   process.argv.slice(2);
@@ -56,7 +57,7 @@ fs.writeFileSync(
 const openedUrls = () =>
   fs.existsSync(openedUrlsFile) ? fs.readFileSync(openedUrlsFile, 'utf8').split('\n').filter(Boolean) : [];
 
-const resumeClaudeDir = path.join(path.dirname(otherDir), 'claude');
+const isolatedClaudeDir = path.join(path.dirname(otherDir), 'claude');
 app = spawn(electron, [appDir, '--remote-debugging-port=0', `--user-data-dir=${userData}`], {
   env: {
     ...baseEnv,
@@ -64,7 +65,7 @@ app = spawn(electron, [appDir, '--remote-debugging-port=0', `--user-data-dir=${u
     XDG_RUNTIME_DIR: runtimeBase,
     XDG_STATE_HOME: stateBase,
     XDG_CONFIG_HOME: configHome,
-    ...(phase === 'resume' ? { CLAUDE_CONFIG_DIR: resumeClaudeDir } : {}),
+    ...(phase === 'resume' || phase === 'mcpsignin' ? { CLAUDE_CONFIG_DIR: isolatedClaudeDir } : {}),
     WAYLAND_DISPLAY: compositorSocket,
     DISPLAY: xDisplay,
   },
@@ -1859,7 +1860,7 @@ try {
     run('git add -A && git commit -q -m "Initial commit"');
     const workspacesDir = path.join(path.dirname(otherDir), 'workspaces');
     const deletedDir = path.join(workspacesDir, path.basename(projectDir), 'capelin');
-    const sessionsDir = path.join(resumeClaudeDir, 'projects', deletedDir.replace(/[^a-zA-Z0-9]/g, '-'));
+    const sessionsDir = path.join(isolatedClaudeDir, 'projects', deletedDir.replace(/[^a-zA-Z0-9]/g, '-'));
     fs.mkdirSync(sessionsDir, { recursive: true });
     const deletedSession = '0b6c1f4e-2a7d-4c1e-9f3a-5d8e7b6a4c21';
     const sessionAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -3434,6 +3435,89 @@ try {
     check('the suggestion is gone once the next turn starts', (await placeholder()) === 'Message Claude');
     await shot('s4-next-turn');
     await waitIdle('the third turn is done');
+  } else if (phase === 'mcpsignin') {
+    const fixture = await startFakeMcpOAuth();
+    fs.mkdirSync(isolatedClaudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(isolatedClaudeDir, '.claude.json'),
+      JSON.stringify({ mcpServers: { fixture: { type: 'http', url: fixture.url } } }),
+    );
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    let fixtureServer = null;
+    for (let i = 0; i < 60 && fixtureServer?.state !== 'needsAuth'; i++) {
+      await sleep(500);
+      const { servers } = await core.call('conversation.mcpServers', { conversationId });
+      fixtureServer = (servers ?? []).find((server) => server.name === 'fixture') ?? null;
+    }
+    console.log('INFO fixture server', JSON.stringify(fixtureServer));
+    check('the fixture server needs a sign-in', fixtureServer?.state === 'needsAuth', JSON.stringify(fixtureServer));
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await evaluate(`document.querySelector('.composer .input')?.focus()`);
+    await typeText('/mcp');
+    await chord({ key: 'Enter', code: 'Enter' });
+    const row = `[...document.querySelectorAll('.mcp-tray li')].find((li) => li.querySelector('.name')?.innerText.trim() === 'fixture')`;
+    const rowState = () =>
+      evaluate(
+        `(() => { const li = ${row}; return li ? { status: li.querySelector('.status')?.innerText.trim(), buttons: [...li.querySelectorAll('button.outline')].map((b) => b.innerText.trim()), failure: li.querySelector('.failure')?.innerText.trim() ?? null } : null; })()`,
+      );
+    await waitFor('the tray lists the fixture server', `${row} !== undefined`, 15000);
+    const before = await rowState();
+    console.log('INFO row before', JSON.stringify(before));
+    check(
+      'the row offers Sign in',
+      before?.status === 'Needs sign-in' && before.buttons.includes('Sign in'),
+      JSON.stringify(before),
+    );
+    await shot('m1-needs-sign-in');
+    const button = await evaluate(
+      `(() => { const b = [...(${row})?.querySelectorAll('button.outline') ?? []].find((x) => x.innerText.trim() === 'Sign in'); const r = b?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+    );
+    await click(button.x, button.y);
+    let authUrl = null;
+    for (let i = 0; i < 40 && authUrl === null; i++) {
+      await sleep(250);
+      authUrl = openedUrls().find((url) => url.includes('/authorize')) ?? null;
+    }
+    console.log('INFO opened', JSON.stringify(openedUrls()));
+    check(
+      'Sign in opens the authorization page in the browser',
+      authUrl?.startsWith(fixture.url.replace('/mcp', '/authorize')),
+    );
+    const waiting = await rowState();
+    console.log('INFO row waiting', JSON.stringify(waiting));
+    check(
+      'the row waits for the browser',
+      waiting?.status === 'Waiting for sign-in in your browser…' && waiting.failure === null,
+      JSON.stringify(waiting),
+    );
+    await shot('m2-waiting');
+    if (authUrl !== null) {
+      const authorized = await fetch(authUrl, { redirect: 'manual' });
+      const callback = authorized.headers.get('location');
+      console.log('INFO callback', callback);
+      const landed = await fetch(callback);
+      console.log('INFO callback page', landed.status);
+    }
+    const connected = await waitFor(
+      'the row shows the server connected with its tools',
+      `${row}?.querySelector('.status')?.innerText.trim() === '${fixture.toolCount} tools'`,
+      60000,
+    );
+    const after = await rowState();
+    console.log('INFO row after', JSON.stringify(after), JSON.stringify(fixture.requests));
+    check(
+      'Sign in is gone once connected',
+      connected !== null && !after?.buttons.includes('Sign in'),
+      JSON.stringify(after),
+    );
+    check('Claude Code exchanged the code for a token', fixture.requests.includes('POST /token'));
+    await shot('m3-connected');
+    fixture.close();
   } else if (phase === 'remotecontrol') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });

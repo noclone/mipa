@@ -112,6 +112,9 @@ export const METHOD_EXPOSURE: MethodExposure = {
   'conversation.mcpServers': read('List the MCP servers of a running conversation and their status.'),
   'conversation.mcpToggle': write('Enable or disable an MCP server of a running conversation.'),
   'conversation.mcpReconnect': write('Reconnect an MCP server of a running conversation.'),
+  'conversation.mcpSignIn': write(
+    'Start signing in to an MCP server of a running conversation. Returns the page the user opens to authorize, or null when no page is needed.',
+  ),
   'conversation.clipboard': read('List what an agent conversation copied to the clipboard.'),
   'conversation.dismissReminder': write('Dismiss the reminder shown in a conversation.'),
   'conversation.clipboardText': read('Read the text of an entry of the clipboard list of a conversation.'),

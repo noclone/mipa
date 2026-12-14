@@ -1376,10 +1376,13 @@ describe('ConversationManager fork', () => {
     );
   });
 
-  it('lists, toggles and reconnects the MCP servers of the live session only', async () => {
+  it('lists, toggles, reconnects and signs in to the MCP servers of the live session only', async () => {
     const { manager, provider, conversationId } = await setup();
     expect(await manager.mcpServers(conversationId)).toBeNull();
     expect((await errorOf(manager.mcpToggle(conversationId, 'docs', false))).message).toBe(
+      'Connect when you send your next message',
+    );
+    expect((await errorOf(manager.mcpSignIn(conversationId, 'docs'))).message).toBe(
       'Connect when you send your next message',
     );
     await manager.prompt(conversationId, textPrompt('hello'));
@@ -1387,6 +1390,7 @@ describe('ConversationManager fork', () => {
     expect(await manager.mcpServers(conversationId)).toEqual(provider.mcp);
     await manager.mcpToggle(conversationId, 'docs', false);
     await manager.mcpReconnect(conversationId, 'docs');
-    expect(provider.last.calls).toEqual(['mcp:docs:off', 'mcp:docs:reconnect']);
+    expect(await manager.mcpSignIn(conversationId, 'docs')).toBe('https://auth.example.com/authorize');
+    expect(provider.last.calls).toEqual(['mcp:docs:off', 'mcp:docs:reconnect', 'mcp:docs:signIn']);
   });
 });

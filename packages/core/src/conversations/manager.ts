@@ -134,6 +134,7 @@ export interface ConversationService {
   mcpServers(conversationId: ConversationId): Promise<McpServer[] | null>;
   mcpToggle(conversationId: ConversationId, name: string, enabled: boolean): Promise<void>;
   mcpReconnect(conversationId: ConversationId, name: string): Promise<void>;
+  mcpSignIn(conversationId: ConversationId, name: string): Promise<string | null>;
   statuses(): ReadonlyMap<ConversationId, ConversationStatus>;
   subscribeStatus(listener: ConversationStatusListener): () => void;
 }
@@ -1018,6 +1019,10 @@ export class ConversationManager implements ConversationService {
 
   async mcpReconnect(conversationId: ConversationId, name: string): Promise<void> {
     await this.#liveSession(conversationId).reconnectMcp(name);
+  }
+
+  async mcpSignIn(conversationId: ConversationId, name: string): Promise<string | null> {
+    return await this.#liveSession(conversationId).signInMcp(name);
   }
 
   #liveSession(conversationId: ConversationId): ProviderSession {

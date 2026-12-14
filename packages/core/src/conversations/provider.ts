@@ -142,6 +142,7 @@ export interface ProviderSession {
   mcpServers(): Promise<McpServer[]>;
   toggleMcp(name: string, enabled: boolean): Promise<void>;
   reconnectMcp(name: string): Promise<void>;
+  signInMcp(name: string): Promise<string | null>;
   close(): void;
 }
 

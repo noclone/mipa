@@ -58,14 +58,14 @@ export const displayName = (server: McpServer): string =>
     ? server.name.slice('claude.ai '.length)
     : server.name;
 
-export const statusText = (server: McpServer): string => {
+export const statusText = (server: McpServer, signingIn: ReadonlySet<string> = new Set()): string => {
   switch (server.state) {
     case 'connected':
       return server.toolCount === 1 ? '1 tool' : `${server.toolCount} tools`;
     case 'pending':
       return 'Connecting…';
     case 'needsAuth':
-      return 'Needs sign-in';
+      return signingIn.has(server.name) ? 'Waiting for sign-in in your browser…' : 'Needs sign-in';
     case 'failed':
       return server.error === null || server.error === '' ? 'Failed' : `Failed: ${firstLine(server.error)}`;
     case 'disabled':
@@ -85,5 +85,10 @@ export const POLL_GIVE_UP_MS = 5 * 60 * 1000;
 export const nextPollDelay = (previous: number | null): number =>
   previous === null ? POLL_FIRST_MS : Math.min(POLL_MAX_MS, previous * POLL_GROWTH);
 
-export const needsPolling = (servers: readonly McpServer[]): boolean =>
-  servers.some((server) => server.state === 'pending');
+export const needsPolling = (servers: readonly McpServer[], signingIn: ReadonlySet<string> = new Set()): boolean =>
+  servers.some((server) => server.state === 'pending' || (server.state === 'needsAuth' && signingIn.has(server.name)));
+
+export const stillSigningIn = (servers: readonly McpServer[], signingIn: ReadonlySet<string>): Set<string> =>
+  new Set(
+    servers.filter((server) => server.state === 'needsAuth' && signingIn.has(server.name)).map((server) => server.name),
+  );

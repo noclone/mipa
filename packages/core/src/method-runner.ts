@@ -303,6 +303,9 @@ const ownHandlers = ({
     await conversations.mcpReconnect(conversationId, name);
     return {};
   },
+  'conversation.mcpSignIn': async ({ conversationId, name }) => ({
+    url: await conversations.mcpSignIn(conversationId, name),
+  }),
   'conversation.import': ({ projectId, sessionId, paneId }) =>
     conversations.importSession(projectId, sessionId, paneId),
   'conversation.setModel': async ({ conversationId, model }) => {

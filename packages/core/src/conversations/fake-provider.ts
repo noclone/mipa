@@ -33,6 +33,7 @@ export class FakeProvider implements AgentProvider {
   forkPoint: AgentProvider['forkPoint'] = async () => null;
   latestForkPoint: AgentProvider['latestForkPoint'] = async () => null;
   mcp: McpServer[] = [];
+  mcpSignInUrl: string | null = 'https://auth.example.com/authorize';
   listSessions: AgentProvider['listSessions'] = async () => [];
   listSessionsIn: AgentProvider['listSessionsIn'] = async () => [];
   fileRewind: FileRewind = FILES_REWOUND;
@@ -76,6 +77,10 @@ export class FakeProvider implements AgentProvider {
       },
       reconnectMcp: async (name) => {
         session.calls.push(`mcp:${name}:reconnect`);
+      },
+      signInMcp: async (name) => {
+        session.calls.push(`mcp:${name}:signIn`);
+        return this.mcpSignInUrl;
       },
       close: () => {
         session.closed = true;
