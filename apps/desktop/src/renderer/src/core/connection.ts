@@ -45,6 +45,7 @@ export interface CoreConnection {
   attachTerminal(terminalId: TerminalId, handlers: TerminalHandlers): Promise<TerminalAttachment>;
   attachConversation(conversationId: ConversationId, handlers: ConversationHandlers): Promise<ConversationAttachment>;
   onFilesChanged(listener: FilesChangeListener): () => void;
+  onFileContentChanged(listener: FilesChangeListener): () => void;
   onGitChanged(listener: GitChangeListener): () => void;
   onWorktreesForgotten(listener: (names: readonly string[]) => void): () => void;
   dismissRequestError(): void;
@@ -78,6 +79,7 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
   const requestError = ref<string | null>(null);
   let client: CoreClient | null = null;
   const filesListeners = new Set<FilesChangeListener>();
+  const fileContentListeners = new Set<FilesChangeListener>();
   const gitListeners = new Set<GitChangeListener>();
   const forgottenListeners = new Set<(names: readonly string[]) => void>();
 
@@ -121,6 +123,11 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
             listener(projectId, path);
           }
         });
+        const unsubscribeFileContents = connected.subscribeFileContentChanged((projectId, path) => {
+          for (const listener of fileContentListeners) {
+            listener(projectId, path);
+          }
+        });
         const unsubscribeGit = connected.subscribeGitChanged((projectId) => {
           for (const listener of gitListeners) {
             listener(projectId);
@@ -139,6 +146,7 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
         unsubscribeUsage();
         unsubscribeCreations();
         unsubscribeFiles();
+        unsubscribeFileContents();
         unsubscribeGit();
         unsubscribeForgotten();
         connectionError.value = `lost the connection to the mipa core (${reason.message}), reconnecting…`;
@@ -186,6 +194,10 @@ export const createCoreConnection = (bridge: CoreBridge): CoreConnection => {
     onFilesChanged: (listener) => {
       filesListeners.add(listener);
       return () => filesListeners.delete(listener);
+    },
+    onFileContentChanged: (listener) => {
+      fileContentListeners.add(listener);
+      return () => fileContentListeners.delete(listener);
     },
     onGitChanged: (listener) => {
       gitListeners.add(listener);

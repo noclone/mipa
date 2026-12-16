@@ -77,3 +77,24 @@ describe('diff.open', () => {
     expect(tabs().find((tab) => tab.id === other.tabId)?.preview).toBe(false);
   });
 });
+
+describe('explorer.open', () => {
+  it('opens the file explorer in a new tab, then activates that tab instead of opening another', async () => {
+    const { workspace, projectId, tabs, activeTabId } = await setup();
+    const opened = await workspace.execute('explorer.open', { projectId });
+    expect(tabs()).toHaveLength(2);
+    expect(tabs()[1]?.root).toMatchObject({ kind: 'pane', content: { kind: 'explorer' } });
+    expect(tabs()[1]?.preview).toBe(false);
+    expect(activeTabId()).toBe(opened.tabId);
+
+    const first = tabs()[0];
+    if (first === undefined) {
+      throw new Error('the project has no first tab');
+    }
+    await workspace.execute('tab.activate', { tabId: first.id });
+    const again = await workspace.execute('explorer.open', { projectId });
+    expect(again.tabId).toBe(opened.tabId);
+    expect(activeTabId()).toBe(opened.tabId);
+    expect(tabs()).toHaveLength(2);
+  });
+});

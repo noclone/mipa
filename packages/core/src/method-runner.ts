@@ -92,8 +92,8 @@ const clientHandlers = ({
     await conversations.queueEditing(conversationId, messageId, clients.conversation);
     return {};
   },
-  'files.watch': (clients, { projectId, paths }) => {
-    files.watch(clients.files, projectId, paths);
+  'files.watch': (clients, { projectId, paths, files: watchedFiles }) => {
+    files.watch(clients.files, projectId, paths, watchedFiles);
     return {};
   },
   'git.watch': (clients, { projectId }) => {
@@ -124,6 +124,10 @@ const ownHandlers = ({
 
   'files.list': async ({ projectId, path }) => ({ entries: await files.list(projectId, path) }),
   'files.find': ({ projectId, query }) => files.find(projectId, query),
+  'files.read': async ({ projectId, path }) => ({ content: await files.read(projectId, path) }),
+  'files.write': async ({ projectId, path, text, version }) => ({
+    outcome: await files.write(projectId, path, text, version),
+  }),
 
   'git.status': async ({ projectId }) => ({ status: await git.status(projectId) }),
   'git.diff': async ({ projectId, target }) => ({ files: await git.diff(projectId, target) }),

@@ -49,10 +49,15 @@ export {
 export { ProjectLocation, WorkspaceEvent } from './events';
 export {
   FILE_SEARCH_LIMIT,
+  FileContent,
   FileEntry,
   FileKind,
   FileMatch,
+  FileVersion,
+  FileWriteOutcome,
   joinRelativePath,
+  MAX_FILE_IMAGE_BYTES,
+  MAX_FILE_TEXT_BYTES,
   parentRelativePath,
   RelativePath,
 } from './files';

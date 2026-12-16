@@ -1,6 +1,6 @@
 import type { FileEntry, RelativePath } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
-import { ancestorsOf, searchRows, type TreeRow, treeKeyAction, treeRows } from './explorer-tree';
+import { ancestorsOf, entryKind, searchRows, type TreeRow, treeKeyAction, treeRows } from './explorer-tree';
 
 const directory = (name: string, ignored = false): FileEntry => ({ name, kind: 'directory', ignored });
 const file = (name: string, ignored = false): FileEntry => ({ name, kind: 'file', ignored });
@@ -111,5 +111,15 @@ describe('treeKeyAction', () => {
 
   it('does nothing in an empty tree', () => {
     expect(treeKeyAction([], null, 'ArrowDown')).toBeNull();
+  });
+});
+
+describe('entryKind', () => {
+  it('tells a file from a folder through the listings or the search matches', () => {
+    expect(entryKind(listings, null, 'apps/desktop')).toBe('directory');
+    expect(entryKind(listings, null, 'apps/README.md')).toBe('file');
+    expect(entryKind(listings, null, 'package.json')).toBe('file');
+    expect(entryKind(listings, null, 'apps/missing.ts')).toBeNull();
+    expect(entryKind(new Map(), [{ path: 'src/main.ts', kind: 'file' }], 'src/main.ts')).toBe('file');
   });
 });

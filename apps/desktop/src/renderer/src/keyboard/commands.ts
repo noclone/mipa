@@ -353,6 +353,18 @@ export const createCommands = ({
       },
     },
     {
+      commandId: 'explorer.openTab',
+      title: 'Open the file explorer in a tab',
+      scope: 'global',
+      defaults: ['Alt+Shift+e'],
+      available: (target) => target.project !== null,
+      run: async (target) => {
+        if (target.project !== null) {
+          await request('explorer.open', { projectId: target.project.id }).catch(ignore);
+        }
+      },
+    },
+    {
       commandId: 'explorer.find',
       title: 'Find files',
       scope: 'launcher',

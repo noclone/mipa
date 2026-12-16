@@ -30,6 +30,7 @@ export type IconName =
   | 'folder'
   | 'refresh'
   | 'collapseAll'
+  | 'openInTab'
   | 'panelRight'
   | 'filter'
   | 'caseSensitive'
@@ -201,6 +202,10 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 15 });
       <path d="M8 16H3v5" />
     </template>
     <path v-else-if="name === 'collapseAll'" d="m7 20 5-5 5 5M7 4l5 5 5-5" />
+    <template v-else-if="name === 'openInTab'">
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M2 8h20M6 4v4M10 4v4" />
+    </template>
     <template v-else-if="name === 'panelRight'">
       <rect x="3" y="3" width="18" height="18" rx="2" />
       <path d="M15 3v18" />

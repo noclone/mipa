@@ -54,12 +54,34 @@ const tabShowing = (project: Project, target: DiffTarget): Tab | undefined =>
 const tabWithGraph = (project: Project): Tab | undefined =>
   project.tabs.find((tab) => layoutPanes(tab.root).some((pane) => pane.content.kind === 'graph'));
 
+const tabWithExplorer = (project: Project): Tab | undefined =>
+  project.tabs.find((tab) => layoutPanes(tab.root).some((pane) => pane.content.kind === 'explorer'));
+
 const tabMerging = (project: Project, path: string): Tab | undefined =>
   project.tabs.find((tab) =>
     layoutPanes(tab.root).some((pane) => pane.content.kind === 'merge' && pane.content.path === path),
   );
 
-export const diffHandlers: Handlers<'diff.open' | 'tab.keep' | 'graph.open' | 'merge.open'> = {
+export const diffHandlers: Handlers<'diff.open' | 'tab.keep' | 'graph.open' | 'merge.open' | 'explorer.open'> = {
+  'explorer.open': async (context, { projectId }) => {
+    const { state } = context;
+    const project = requireProject(state, projectId);
+    const shown = tabWithExplorer(project);
+    if (shown !== undefined) {
+      return { result: { tabId: shown.id }, events: activationEvents(state, { project, tab: shown }) };
+    }
+    const pane: PaneNode = { kind: 'pane', id: PaneId.parse(context.newId()), content: { kind: 'explorer' } };
+    const tab = newTab(context, null, pane);
+    return {
+      result: { tabId: tab.id },
+      events: [
+        { type: 'tab.created', projectId, tab, index: project.tabs.length },
+        { type: 'tab.activated', projectId, tabId: tab.id },
+        ...(state.activeProjectId === projectId ? [] : [{ type: 'project.activated', projectId } as const]),
+      ],
+    };
+  },
+
   'merge.open': async (context, { projectId, path }) => {
     const { state } = context;
     const project = requireProject(state, projectId);

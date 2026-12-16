@@ -141,3 +141,17 @@ export const treeKeyAction = (
         : { kind: 'open', path: current.path };
   }
 };
+
+export const entryKind = (
+  listings: Listings,
+  matches: readonly FileMatch[] | null,
+  path: RelativePath,
+): FileKind | null => {
+  const found = matches?.find((match) => match.path === path);
+  if (found !== undefined) {
+    return found.kind;
+  }
+  const slash = path.lastIndexOf('/');
+  const parent = slash === -1 ? ROOT : path.slice(0, slash);
+  return listings.get(parent)?.find((entry) => entry.name === path.slice(slash + 1))?.kind ?? null;
+};

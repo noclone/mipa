@@ -14,7 +14,7 @@ import {
   QuestionAnswer,
   RewindFilesPreview,
 } from './conversation';
-import { FileEntry, FileMatch, RelativePath } from './files';
+import { FileContent, FileEntry, FileMatch, FileVersion, FileWriteOutcome, RelativePath } from './files';
 import {
   BaseRefName,
   BranchCommits,
@@ -484,8 +484,16 @@ export const methods = {
     result: z.object({ matches: z.array(FileMatch), truncated: z.boolean() }),
   },
   'files.watch': {
-    params: z.object({ projectId: ProjectId.nullable(), paths: z.array(RelativePath) }),
+    params: z.object({ projectId: ProjectId.nullable(), paths: z.array(RelativePath), files: z.array(RelativePath) }),
     result: Empty,
+  },
+  'files.read': {
+    params: z.object({ projectId: ProjectId, path: RelativePath }),
+    result: z.object({ content: FileContent }),
+  },
+  'files.write': {
+    params: z.object({ projectId: ProjectId, path: RelativePath, text: z.string(), version: FileVersion.nullable() }),
+    result: z.object({ outcome: FileWriteOutcome }),
   },
   'git.status': {
     params: z.object({ projectId: ProjectId }),
@@ -638,6 +646,10 @@ export const methods = {
     result: z.object({ outcome: RemoteOutcome }),
   },
   'graph.open': {
+    params: z.object({ projectId: ProjectId }),
+    result: z.object({ tabId: TabId }),
+  },
+  'explorer.open': {
     params: z.object({ projectId: ProjectId }),
     result: z.object({ tabId: TabId }),
   },

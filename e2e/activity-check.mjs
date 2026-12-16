@@ -1886,6 +1886,117 @@ try {
       (await evaluate(`document.querySelectorAll('.file-explorer .git-letter').length`)) === 0,
     );
     await shot('e1-explorer');
+  } else if (phase === 'explorertab') {
+    const run = (command) => execSync(command, { cwd: projectDir, stdio: 'pipe' }).toString();
+    const mainFile = path.join(projectDir, 'src', 'main.ts');
+    fs.mkdirSync(path.join(projectDir, 'src'), { recursive: true });
+    fs.writeFileSync(mainFile, 'export const value = 1;\n');
+    fs.writeFileSync(path.join(projectDir, 'src', 'util.ts'), 'export const util = true;\n');
+    fs.writeFileSync(path.join(projectDir, 'README.md'), '# App\n\nNotes.\n');
+    fs.copyFileSync(
+      new URL('../apps/desktop/build/icons/128x128.png', import.meta.url),
+      path.join(projectDir, 'logo.png'),
+    );
+    run('git init -q -b main && git config user.name Ada && git config user.email ada@example.com');
+    run('git add -A && git commit -q -m "Initial commit"');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    await chord({ key: 'E', code: 'KeyE', alt: true, shift: true });
+    await waitFor(
+      'Alt+Shift+E opens the Files tab',
+      `[...document.querySelectorAll('.tab')].some((t) => t.innerText.includes('Files')) && document.querySelector('.explorer-pane') !== null`,
+      8000,
+    );
+    const paneRow = (name) =>
+      evaluate(
+        `(() => { const r = [...document.querySelectorAll('.explorer-pane [role=treeitem]')].find((x) => x.innerText.trim() === ${JSON.stringify(name)})?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+    const clickRow = async (name) => {
+      const row = await paneRow(name);
+      await click(row.x, row.y);
+      await sleep(300);
+    };
+    const editorText = () =>
+      evaluate(
+        `document.querySelector('.explorer-pane .monaco-file .view-lines')?.innerText.replaceAll('\\u00a0', ' ') ?? ''`,
+      );
+    await waitFor(
+      'the tab shows the tree',
+      `document.querySelectorAll('.explorer-pane [role=treeitem]').length > 0`,
+      8000,
+    );
+    await clickRow('src');
+    await clickRow('main.ts');
+    await waitFor(
+      'a click shows the file in the editor',
+      `(document.querySelector('.explorer-pane .monaco-file .view-lines')?.innerText ?? '').includes('value')`,
+      15000,
+    );
+    check(
+      'the column of the window keeps its own selection',
+      (await evaluate(`document.querySelector('.file-explorer .row.selected')?.innerText ?? null`)) !== 'main.ts',
+    );
+    await shot('t1-preview');
+
+    const lineEnd = await evaluate(
+      `(() => { const r = document.querySelector('.explorer-pane .monaco-file .view-line')?.getBoundingClientRect(); return r ? { x: r.right - 20, y: r.y + r.height / 2 } : null; })()`,
+    );
+    await click(lineEnd.x, lineEnd.y);
+    await typeText(' // typed');
+    await sleep(1500);
+    check(
+      'edits are saved to disk shortly after typing',
+      fs.readFileSync(mainFile, 'utf8') === 'export const value = 1; // typed\n',
+      JSON.stringify(fs.readFileSync(mainFile, 'utf8')),
+    );
+
+    fs.writeFileSync(mainFile, 'export const value = 2;\n');
+    await waitFor(
+      'a change made on disk shows in the editor',
+      `(document.querySelector('.explorer-pane .monaco-file .view-lines')?.innerText ?? '').replaceAll('\\u00a0', ' ').includes('value = 2')`,
+      8000,
+    );
+
+    await click(lineEnd.x, lineEnd.y);
+    await typeText(' // mine');
+    fs.writeFileSync(mainFile, 'export const value = 3;\n');
+    await waitFor(
+      'an edit made under a change on disk asks what to keep',
+      `document.querySelector('.explorer-pane .conflict') !== null`,
+      8000,
+    );
+    await shot('t2-conflict');
+    await clickText('.explorer-pane .conflict button', 'Keep my version');
+    await sleep(800);
+    check(
+      'Keep my version writes the editor content',
+      fs.readFileSync(mainFile, 'utf8') === 'export const value = 2; // mine\n',
+      JSON.stringify(fs.readFileSync(mainFile, 'utf8')),
+    );
+    console.log('INFO editor', JSON.stringify(await editorText()));
+
+    await clickRow('logo.png');
+    await waitFor(
+      'an image shows as an image',
+      `(() => { const img = document.querySelector('.explorer-pane .image img'); return img !== null && img.complete && img.naturalWidth === 128; })()`,
+      8000,
+    );
+    await shot('t3-image');
+
+    await clickRow('README.md');
+    await waitFor(
+      'arrows and clicks move the preview to another file',
+      `(document.querySelector('.explorer-pane .monaco-file .view-lines')?.innerText ?? '').includes('Notes.')`,
+      8000,
+    );
+    await chord({ key: 'E', code: 'KeyE', alt: true, shift: true });
+    const tabs = (await freshState()).projects.find((p) => p.id === projectId).tabs;
+    check(
+      'a second Alt+Shift+E reuses the Files tab',
+      tabs.filter((t) => panesOf(t.root).some((p) => p.content.kind === 'explorer')).length === 1,
+    );
+    await shot('t4-markdown');
   } else if (phase === 'reminder') {
     const MESSAGE =
       '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';

@@ -12,6 +12,7 @@ const CONTENT_SCOPES: Readonly<Record<PaneContent['kind'], ContentScope>> = {
   diff: 'diff',
   graph: 'graph',
   merge: 'diff',
+  explorer: 'diff',
 };
 
 export const contentScope = (kind: PaneContent['kind']): ContentScope => CONTENT_SCOPES[kind];

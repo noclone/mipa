@@ -14,7 +14,7 @@ import {
 import { absolutePath } from '../explorer/file-actions';
 import { changeOf, diffTitle } from '../git/change-rows';
 
-export type TabIcon = 'terminal' | 'claude' | 'diff' | 'gitGraph';
+export type TabIcon = 'terminal' | 'claude' | 'diff' | 'gitGraph' | 'files';
 
 export interface TabLabel {
   readonly icon: TabIcon | null;
@@ -34,6 +34,7 @@ export interface TabLabelContext {
 const CLAUDE_PROCESS = 'claude';
 const EMPTY_TAB = 'New tab';
 const GIT_GRAPH = 'Git Graph';
+const FILES = 'Files';
 export const NEW_CONVERSATION = 'New conversation';
 
 export const conversationTitle = (conversation: Conversation | undefined): string =>
@@ -103,6 +104,9 @@ export const tabLabel = (tab: Tab, project: Project, context: TabLabelContext): 
   }
   if (pane?.content.kind === 'graph') {
     return { icon: 'gitGraph', text: tab.name ?? GIT_GRAPH, automatic: GIT_GRAPH, detail: null, change: null };
+  }
+  if (pane?.content.kind === 'explorer') {
+    return { icon: 'files', text: tab.name ?? FILES, automatic: FILES, detail: project.rootPath, change: null };
   }
   if (pane?.content.kind !== 'terminal') {
     return { icon: null, text: tab.name ?? EMPTY_TAB, automatic: EMPTY_TAB, detail: null, change: null };

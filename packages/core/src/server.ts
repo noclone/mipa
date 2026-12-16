@@ -220,7 +220,10 @@ export const listen = (
     clientsOf.set(socket, {
       terminal: terminalClient(socket),
       conversation: conversationClient(socket),
-      files: { changed: (projectId, path) => send(socket, { kind: 'files.changed', projectId, path }) },
+      files: {
+        changed: (projectId, path) => send(socket, { kind: 'files.changed', projectId, path }),
+        contentChanged: (projectId, path) => send(socket, { kind: 'files.contentChanged', projectId, path }),
+      },
       git: { changed: (projectId) => send(socket, { kind: 'git.changed', projectId }) },
     });
     socket.setEncoding('utf8');

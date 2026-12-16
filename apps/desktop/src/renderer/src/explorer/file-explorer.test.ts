@@ -6,6 +6,7 @@ import {
   type FileMatch,
   type MethodName,
   type MethodParams,
+  type PaneId,
   type ProjectId,
   type RelativePath,
   type WorkspaceState,
@@ -14,9 +15,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref, shallowRef } from 'vue';
 import type { CoreConnection } from '../core/connection';
 import { treeRows } from './explorer-tree';
-import { createFileExplorer, type FileExplorer } from './file-explorer';
+import { createFileExplorer, type ExplorerViewOwner, type FileExplorer } from './file-explorer';
 
 const PROJECT = 'project-1' as ProjectId;
+const PANEL: ExplorerViewOwner = { kind: 'panel' };
+const PANE: ExplorerViewOwner = { kind: 'pane', paneId: 'pane-1' as PaneId };
 
 const directory = (name: string): FileEntry => ({ name, kind: 'directory', ignored: false });
 const file = (name: string): FileEntry => ({ name, kind: 'file', ignored: false });
@@ -124,33 +127,33 @@ afterEach(() => {
 
 describe('createFileExplorer', () => {
   it('loads the root of the shown project and watches it', async () => {
-    explorer.show(PROJECT);
+    explorer.attach(PROJECT);
     await settle();
     expect(outline(explorer)).toEqual(['src', 'README.md']);
-    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''] });
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: [] });
   });
 
   it('loads and watches a folder once it is expanded, and stops watching it once collapsed', async () => {
-    explorer.show(PROJECT);
+    explorer.attach(PROJECT);
     await settle();
     explorer.current.value?.setExpanded('src', true);
     await settle();
     expect(outline(explorer)).toEqual(['src', 'src/lib', 'src/main.ts', 'README.md']);
-    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src'] });
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src'], files: [] });
 
     explorer.current.value?.setExpanded('src/lib', true);
     explorer.current.value?.setExpanded('src', false);
     await settle();
-    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''] });
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: [] });
 
     explorer.current.value?.setExpanded('src', true);
     await settle();
     expect(outline(explorer)).toEqual(['src', 'src/lib', 'src/lib/util.ts', 'src/main.ts', 'README.md']);
-    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src', 'src/lib'] });
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src', 'src/lib'], files: [] });
   });
 
   it('reloads a shown folder when the core reports a change, and collapses one that disappeared', async () => {
-    explorer.show(PROJECT);
+    explorer.attach(PROJECT);
     await settle();
     explorer.current.value?.setExpanded('src', true);
     await settle();
@@ -164,11 +167,11 @@ describe('createFileExplorer', () => {
     core.emit(PROJECT, 'src');
     await settle();
     expect(explorer.current.value?.expanded.value.has('src')).toBe(false);
-    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''] });
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: [] });
   });
 
   it('ignores changes of another project and reports a root that cannot be read', async () => {
-    explorer.show(PROJECT);
+    explorer.attach(PROJECT);
     await settle();
     const listed = core.calls.length;
     core.emit('other' as ProjectId, '');
@@ -182,53 +185,54 @@ describe('createFileExplorer', () => {
   });
 
   it('keeps the expanded folders of each project when switching back and forth', async () => {
-    explorer.show(PROJECT);
+    const release = explorer.attach(PROJECT);
     await settle();
     explorer.current.value?.setExpanded('src', true);
-    explorer.show(null);
-    expect(watched(core)).toEqual({ projectId: null, paths: [] });
-    explorer.show(PROJECT);
+    release();
+    expect(watched(core)).toEqual({ projectId: null, paths: [], files: [] });
+    explorer.attach(PROJECT);
     await settle();
     expect(outline(explorer)).toContain('src/main.ts');
   });
 
   it('searches file names after a pause in typing and clears the search with an empty query', async () => {
     vi.useFakeTimers();
-    explorer.show(PROJECT);
+    explorer.attach(PROJECT);
     core.found = [{ path: 'src/main.ts', kind: 'file' }];
-    explorer.current.value?.setQuery('ma');
-    explorer.current.value?.setQuery('main');
+    const view = explorer.view(PROJECT, PANEL);
+    view.setQuery('ma');
+    view.setQuery('main');
     await vi.runAllTimersAsync();
     expect(core.calls.filter((call) => call.method === 'files.find').map((call) => call.params)).toEqual([
       { projectId: PROJECT, query: 'main' },
     ]);
-    expect(explorer.current.value?.search.value).toEqual({
+    expect(view.search.value).toEqual({
       query: 'main',
       matches: [{ path: 'src/main.ts', kind: 'file' }],
       truncated: false,
     });
 
-    explorer.current.value?.setQuery('  ');
-    expect(explorer.current.value?.search.value).toBeNull();
+    view.setQuery('  ');
+    expect(view.search.value).toBeNull();
   });
 
   it('reveals a folder found by a search: clears the search, opens the way to it and selects it', async () => {
     vi.useFakeTimers();
-    explorer.show(PROJECT);
-    explorer.current.value?.setQuery('lib');
+    explorer.attach(PROJECT);
+    const view = explorer.view(PROJECT, PANEL);
+    view.setQuery('lib');
     await vi.runAllTimersAsync();
-    explorer.current.value?.reveal('src/lib');
+    view.reveal('src/lib');
     await vi.runAllTimersAsync();
-    const shown = explorer.current.value;
-    expect(shown?.query.value).toBe('');
-    expect(shown?.search.value).toBeNull();
-    expect(shown?.selected.value).toBe('src/lib');
+    expect(view.query.value).toBe('');
+    expect(view.search.value).toBeNull();
+    expect(view.selected.value).toBe('src/lib');
     expect(outline(explorer)).toEqual(['src', 'src/lib', 'src/lib/util.ts', 'src/main.ts', 'README.md']);
-    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src', 'src/lib'] });
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src', 'src/lib'], files: [] });
   });
 
   it('reloads and watches again after a reconnection, and forgets removed projects', async () => {
-    explorer.show(PROJECT);
+    explorer.attach(PROJECT);
     await settle();
     const watches = core.calls.filter((call) => call.method === 'files.watch').length;
     core.generation.value += 1;
@@ -238,8 +242,62 @@ describe('createFileExplorer', () => {
     explorer.current.value?.setExpanded('src', true);
     core.workspace.value = workspaceWith([]);
     await settle();
-    explorer.show(PROJECT);
+    core.workspace.value = workspaceWith([PROJECT]);
+    explorer.attach(PROJECT);
     await settle();
     expect(explorer.current.value?.expanded.value.size).toBe(0);
+  });
+
+  it('shares the open folders between the column and a tab, but not the selection nor the search', async () => {
+    vi.useFakeTimers();
+    explorer.attach(PROJECT);
+    const panel = explorer.view(PROJECT, PANEL);
+    const pane = explorer.view(PROJECT, PANE);
+    expect(panel.files).toBe(pane.files);
+    pane.reveal('src/lib');
+    await vi.runAllTimersAsync();
+    expect(panel.files.expanded.value.has('src/lib')).toBe(true);
+    expect(pane.selected.value).toBe('src/lib');
+    expect(panel.selected.value).toBeNull();
+    core.found = [{ path: 'src/main.ts', kind: 'file' }];
+    panel.setQuery('main');
+    await vi.runAllTimersAsync();
+    expect(panel.search.value?.matches).toHaveLength(1);
+    expect(pane.search.value).toBeNull();
+    expect(explorer.view(PROJECT, PANE)).toBe(pane);
+  });
+
+  it('keeps watching while either the column or the tab is shown', async () => {
+    const releaseColumn = explorer.attach(PROJECT);
+    const releaseTab = explorer.attach(PROJECT);
+    await settle();
+    releaseColumn();
+    await settle();
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: [] });
+    releaseTab();
+    await settle();
+    expect(watched(core)).toEqual({ projectId: null, paths: [], files: [] });
+  });
+
+  it('watches the files open in an editor of the shown project', async () => {
+    explorer.attach(PROJECT);
+    await settle();
+    const stopMain = explorer.watchFile(PROJECT, 'src/main.ts');
+    const stopOther = explorer.watchFile('other' as ProjectId, 'x.ts');
+    await settle();
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: ['src/main.ts'] });
+    stopMain();
+    stopOther();
+    await settle();
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: [] });
+  });
+
+  it('forgets the view of a tab once its pane is closed', async () => {
+    explorer.attach(PROJECT);
+    const pane = explorer.view(PROJECT, PANE);
+    pane.selected.value = 'README.md';
+    core.workspace.value = workspaceWith([PROJECT]);
+    await settle();
+    expect(explorer.view(PROJECT, PANE).selected.value).toBeNull();
   });
 });

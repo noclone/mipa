@@ -9,6 +9,7 @@ import { PANE_ID_ATTRIBUTE, usePaneDrag } from '../ui/pane-drag';
 import { useUi } from '../ui/ui-state';
 import ConversationView from './conversation/ConversationView.vue';
 import DiffView from './diff/DiffView.vue';
+import ExplorerPane from './explorer/ExplorerPane.vue';
 import GitGraph from './git/GitGraph.vue';
 import MergeView from './merge/MergeView.vue';
 import TerminalView from './TerminalView.vue';
@@ -107,6 +108,7 @@ watch(
       :path="pane.content.path"
       :active="active"
     />
+    <ExplorerPane v-else-if="pane.content.kind === 'explorer'" :pane-id="pane.id" :active="active" />
   </section>
 </template>
 

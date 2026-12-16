@@ -1,21 +1,30 @@
+import { createHash } from 'node:crypto';
 import { type Dirent, type FSWatcher, watch as watchDirectory } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   FILE_SEARCH_LIMIT,
+  type FileContent,
   type FileEntry,
   type FileKind,
   type FileMatch,
+  FileVersion,
+  type FileWriteOutcome,
   joinRelativePath,
+  MAX_FILE_IMAGE_BYTES,
+  MAX_FILE_TEXT_BYTES,
   type ProjectId,
+  parentRelativePath,
   type RelativePath,
 } from '@mipa/protocol';
 import { CommandError } from './errors';
 import { type FileIndex, gitFileIndex } from './file-index';
+import { isBinary } from './git-status';
 import type { Workspace } from './workspace';
 
 export interface FilesClient {
   changed(projectId: ProjectId, path: RelativePath): void;
+  contentChanged(projectId: ProjectId, path: RelativePath): void;
 }
 
 export interface FileSearch {
@@ -26,7 +35,14 @@ export interface FileSearch {
 export interface FileService {
   list(projectId: ProjectId, directory: RelativePath): Promise<FileEntry[]>;
   find(projectId: ProjectId, query: string): Promise<FileSearch>;
-  watch(client: FilesClient, projectId: ProjectId | null, directories: readonly RelativePath[]): void;
+  read(projectId: ProjectId, file: RelativePath): Promise<FileContent>;
+  write(projectId: ProjectId, file: RelativePath, text: string, version: FileVersion | null): Promise<FileWriteOutcome>;
+  watch(
+    client: FilesClient,
+    projectId: ProjectId | null,
+    directories: readonly RelativePath[],
+    files?: readonly RelativePath[],
+  ): void;
   unwatchAll(client: FilesClient): void;
   dispose(): void;
 }
@@ -36,9 +52,12 @@ export interface FileServiceOptions {
   readonly debounceMs?: number;
 }
 
-interface WatchedDirectory {
+type WatchedKind = 'directory' | 'file';
+
+interface Watched {
   readonly projectId: ProjectId;
-  readonly directory: RelativePath;
+  readonly kind: WatchedKind;
+  readonly path: RelativePath;
   readonly clients: Set<FilesClient>;
   watcher: FSWatcher | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -78,13 +97,52 @@ const ancestorsOf = (file: RelativePath): RelativePath[] => {
   return segments.slice(0, -1).map((_, position) => segments.slice(0, position + 1).join('/'));
 };
 
-const keyOf = (projectId: ProjectId, directory: RelativePath): string => `${projectId}\0${directory}`;
+const keyOf = (projectId: ProjectId, kind: WatchedKind, target: RelativePath): string =>
+  `${projectId}\0${kind}\0${target}`;
+
+const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'],
+  ['webp', 'image/webp'],
+  ['bmp', 'image/bmp'],
+  ['ico', 'image/x-icon'],
+  ['avif', 'image/avif'],
+]);
+
+const imageType = (file: RelativePath): string | undefined => {
+  const name = baseName(file).toLowerCase();
+  const dot = name.lastIndexOf('.');
+  return dot <= 0 ? undefined : IMAGE_TYPES.get(name.slice(dot + 1));
+};
+
+const versionOf = (bytes: Uint8Array): FileVersion =>
+  FileVersion.parse(createHash('sha256').update(bytes).digest('hex'));
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+const decodeText = (bytes: Uint8Array): string | null => {
+  if (isBinary(bytes)) {
+    return null;
+  }
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    return null;
+  }
+};
+
+const isMissing = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
 
 export class FileManager implements FileService {
   readonly #workspace: Workspace;
   readonly #index: FileIndex;
   readonly #debounceMs: number;
-  readonly #watched = new Map<string, WatchedDirectory>();
+  readonly #watched = new Map<string, Watched>();
   readonly #subscriptions = new Map<FilesClient, Set<string>>();
 
   constructor(workspace: Workspace, options: FileServiceOptions = {}) {
@@ -135,19 +193,90 @@ export class FileManager implements FileService {
     return { matches: matches.slice(0, FILE_SEARCH_LIMIT), truncated: matches.length > FILE_SEARCH_LIMIT };
   }
 
-  watch(client: FilesClient, projectId: ProjectId | null, directories: readonly RelativePath[]): void {
+  async read(projectId: ProjectId, file: RelativePath): Promise<FileContent> {
+    const absolute = path.join(this.#root(projectId), file);
+    const info = await stat(absolute).catch(() => null);
+    if (info === null || !info.isFile()) {
+      throw new CommandError('not_found', `${file} is not a file`);
+    }
+    const mediaType = imageType(file);
+    if (info.size > (mediaType === undefined ? MAX_FILE_TEXT_BYTES : MAX_FILE_IMAGE_BYTES)) {
+      return { kind: 'tooLarge', size: info.size };
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(absolute);
+    } catch {
+      throw new CommandError('not_found', `${file} cannot be read`);
+    }
+    if (mediaType !== undefined) {
+      return { kind: 'image', mediaType, data: bytes.toString('base64') };
+    }
+    const text = decodeText(bytes);
+    return text === null ? { kind: 'binary' } : { kind: 'text', text, version: versionOf(bytes) };
+  }
+
+  async write(
+    projectId: ProjectId,
+    file: RelativePath,
+    text: string,
+    version: FileVersion | null,
+  ): Promise<FileWriteOutcome> {
+    if (file === '') {
+      throw new CommandError('invalid_params', 'the project root is not a file');
+    }
+    const absolute = path.join(this.#root(projectId), file);
+    if (version !== null) {
+      let current: Buffer;
+      try {
+        current = await readFile(absolute);
+      } catch (error) {
+        if (isMissing(error)) {
+          return { kind: 'changedOnDisk' };
+        }
+        throw new CommandError('not_found', `${file} cannot be read`);
+      }
+      if (versionOf(current) !== version) {
+        return { kind: 'changedOnDisk' };
+      }
+    }
+    const bytes = Buffer.from(text, 'utf8');
+    try {
+      await writeFile(absolute, bytes);
+    } catch (error) {
+      throw new CommandError(
+        'not_found',
+        `${file} cannot be written: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return { kind: 'saved', version: versionOf(bytes) };
+  }
+
+  watch(
+    client: FilesClient,
+    projectId: ProjectId | null,
+    directories: readonly RelativePath[],
+    files: readonly RelativePath[] = [],
+  ): void {
     if (projectId !== null) {
       this.#root(projectId);
     }
-    const wanted = new Set(projectId === null ? [] : directories.map((directory) => keyOf(projectId, directory)));
+    const targets: [WatchedKind, RelativePath][] =
+      projectId === null
+        ? []
+        : [
+            ...directories.map((directory): [WatchedKind, RelativePath] => ['directory', directory]),
+            ...files.map((file): [WatchedKind, RelativePath] => ['file', file]),
+          ];
+    const wanted = new Set(projectId === null ? [] : targets.map(([kind, target]) => keyOf(projectId, kind, target)));
     for (const key of this.#subscriptions.get(client) ?? []) {
       if (!wanted.has(key)) {
         this.#release(key, client);
       }
     }
     if (projectId !== null) {
-      for (const directory of directories) {
-        this.#acquire(projectId, directory, client);
+      for (const [kind, target] of targets) {
+        this.#acquire(projectId, kind, target, client);
       }
     }
     if (wanted.size === 0) {
@@ -177,11 +306,11 @@ export class FileManager implements FileService {
     return project.rootPath;
   }
 
-  #acquire(projectId: ProjectId, directory: RelativePath, client: FilesClient): void {
-    const key = keyOf(projectId, directory);
+  #acquire(projectId: ProjectId, kind: WatchedKind, target: RelativePath, client: FilesClient): void {
+    const key = keyOf(projectId, kind, target);
     let watched = this.#watched.get(key);
     if (watched === undefined) {
-      watched = { projectId, directory, clients: new Set(), watcher: null, timer: null };
+      watched = { projectId, kind, path: target, clients: new Set(), watcher: null, timer: null };
       this.#watched.set(key, watched);
     }
     watched.clients.add(client);
@@ -202,17 +331,23 @@ export class FileManager implements FileService {
     }
   }
 
-  #open(watched: WatchedDirectory): void {
+  #open(watched: Watched): void {
     const project = this.#workspace.state.projects.find((candidate) => candidate.id === watched.projectId);
     if (project === undefined) {
       return;
     }
+    const directory = watched.kind === 'directory' ? watched.path : parentRelativePath(watched.path);
+    const name = baseName(watched.path);
     try {
       const watcher = watchDirectory(
-        path.join(project.rootPath, watched.directory),
+        path.join(project.rootPath, directory),
         { persistent: false },
-        (eventType, name) => {
-          if (name === IGNORE_FILE) {
+        (eventType, changed) => {
+          if (watched.kind === 'file') {
+            if (changed === name) {
+              this.#schedule(watched);
+            }
+          } else if (changed === IGNORE_FILE) {
             this.#changedProject(watched.projectId);
           } else if (eventType === 'rename') {
             this.#schedule(watched);
@@ -232,7 +367,7 @@ export class FileManager implements FileService {
     }
   }
 
-  #close(watched: WatchedDirectory): void {
+  #close(watched: Watched): void {
     watched.watcher?.close();
     watched.watcher = null;
     if (watched.timer !== null) {
@@ -243,20 +378,24 @@ export class FileManager implements FileService {
 
   #changedProject(projectId: ProjectId): void {
     for (const watched of this.#watched.values()) {
-      if (watched.projectId === projectId) {
+      if (watched.projectId === projectId && watched.kind === 'directory') {
         this.#schedule(watched);
       }
     }
   }
 
-  #schedule(watched: WatchedDirectory): void {
+  #schedule(watched: Watched): void {
     if (watched.timer !== null) {
       return;
     }
     watched.timer = setTimeout(() => {
       watched.timer = null;
       for (const client of watched.clients) {
-        client.changed(watched.projectId, watched.directory);
+        if (watched.kind === 'directory') {
+          client.changed(watched.projectId, watched.path);
+        } else {
+          client.contentChanged(watched.projectId, watched.path);
+        }
       }
     }, this.#debounceMs);
   }

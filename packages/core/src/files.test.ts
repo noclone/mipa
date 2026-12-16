@@ -1,7 +1,14 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { emptyWorkspace, FILE_SEARCH_LIMIT, type ProjectId, type RelativePath } from '@mipa/protocol';
+import {
+  emptyWorkspace,
+  FILE_SEARCH_LIMIT,
+  type FileVersion,
+  MAX_FILE_TEXT_BYTES,
+  type ProjectId,
+  type RelativePath,
+} from '@mipa/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandError } from './errors';
 import type { FileIndex } from './file-index';
@@ -20,9 +27,15 @@ const fakeIndex: FileIndex = {
   files: async () => indexed,
 };
 
-const recorder = (): FilesClient & { readonly changes: string[] } => {
+const recorder = (): FilesClient & { readonly changes: string[]; readonly contents: string[] } => {
   const changes: string[] = [];
-  return { changes, changed: (project, changed) => changes.push(`${project}:${changed}`) };
+  const contents: string[] = [];
+  return {
+    changes,
+    contents,
+    changed: (project, changed) => changes.push(`${project}:${changed}`),
+    contentChanged: (project, changed) => contents.push(`${project}:${changed}`),
+  };
 };
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -161,6 +174,100 @@ describe('FileManager.watch', () => {
 
   it('refuses a project that does not exist', () => {
     expect(() => manager.watch(recorder(), 'other' as ProjectId, [''])).toThrow(CommandError);
+  });
+
+  it('tells the clients watching a file when its content changes, even when it is replaced', async () => {
+    await mkdir(path.join(directory, 'src'));
+    await writeFile(path.join(directory, 'src', 'a.ts'), 'one');
+    await writeFile(path.join(directory, 'src', 'b.ts'), 'one');
+    const client = recorder();
+    manager.watch(client, projectId, [], ['src/a.ts']);
+
+    await writeFile(path.join(directory, 'src', 'b.ts'), 'two');
+    await sleep(80);
+    expect(client.contents).toEqual([]);
+
+    await writeFile(path.join(directory, 'src', 'a.ts'), 'two');
+    await expect.poll(() => client.contents).toEqual([`${projectId}:src/a.ts`]);
+
+    await writeFile(path.join(directory, 'src', 'a.ts.tmp'), 'three');
+    await rename(path.join(directory, 'src', 'a.ts.tmp'), path.join(directory, 'src', 'a.ts'));
+    await expect.poll(() => client.contents.length).toBe(2);
+    expect(client.changes).toEqual([]);
+
+    manager.watch(client, projectId, [], []);
+    await writeFile(path.join(directory, 'src', 'a.ts'), 'four');
+    await sleep(80);
+    expect(client.contents).toHaveLength(2);
+  });
+});
+
+describe('FileManager.read', () => {
+  it('reads a UTF-8 file as text with a version that follows its content', async () => {
+    await writeFile(path.join(directory, 'a.md'), '\uFEFFhéllo\n');
+    const first = await manager.read(projectId, 'a.md');
+    expect(first).toMatchObject({ kind: 'text', text: '\uFEFFhéllo\n' });
+    expect(await manager.read(projectId, 'a.md')).toEqual(first);
+    await writeFile(path.join(directory, 'a.md'), 'changed');
+    const second = await manager.read(projectId, 'a.md');
+    expect(second.kind === 'text' && first.kind === 'text' && second.version !== first.version).toBe(true);
+  });
+
+  it('reads images as base64 and refuses to show binary, non UTF-8 or too large files as text', async () => {
+    await writeFile(path.join(directory, 'logo.PNG'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+    await writeFile(path.join(directory, 'data.bin'), Buffer.from([1, 0, 2]));
+    await writeFile(path.join(directory, 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+    await writeFile(path.join(directory, 'big.txt'), Buffer.alloc(MAX_FILE_TEXT_BYTES + 1, 'a'));
+
+    expect(await manager.read(projectId, 'logo.PNG')).toEqual({
+      kind: 'image',
+      mediaType: 'image/png',
+      data: 'iVBORwA=',
+    });
+    expect(await manager.read(projectId, 'data.bin')).toEqual({ kind: 'binary' });
+    expect(await manager.read(projectId, 'latin1.txt')).toEqual({ kind: 'binary' });
+    expect(await manager.read(projectId, 'big.txt')).toEqual({ kind: 'tooLarge', size: MAX_FILE_TEXT_BYTES + 1 });
+  });
+
+  it('refuses a folder or a missing file', async () => {
+    await mkdir(path.join(directory, 'src'));
+    await expect(manager.read(projectId, 'src')).rejects.toThrow(CommandError);
+    await expect(manager.read(projectId, 'missing.txt')).rejects.toThrow(CommandError);
+  });
+});
+
+describe('FileManager.write', () => {
+  const versionOf = async (file: RelativePath): Promise<FileVersion> => {
+    const content = await manager.read(projectId, file);
+    if (content.kind !== 'text') {
+      throw new Error(`${file} is not text`);
+    }
+    return content.version;
+  };
+
+  it('saves over the version it was read at and returns the new version', async () => {
+    await writeFile(path.join(directory, 'a.ts'), 'one');
+    const version = await versionOf('a.ts');
+
+    const outcome = await manager.write(projectId, 'a.ts', 'two', version);
+
+    expect(await readFile(path.join(directory, 'a.ts'), 'utf8')).toBe('two');
+    expect(outcome).toEqual({ kind: 'saved', version: await versionOf('a.ts') });
+  });
+
+  it('does not save over a file changed or deleted since it was read, unless told to', async () => {
+    await writeFile(path.join(directory, 'a.ts'), 'one');
+    const version = await versionOf('a.ts');
+    await writeFile(path.join(directory, 'a.ts'), 'changed elsewhere');
+
+    expect(await manager.write(projectId, 'a.ts', 'mine', version)).toEqual({ kind: 'changedOnDisk' });
+    expect(await readFile(path.join(directory, 'a.ts'), 'utf8')).toBe('changed elsewhere');
+
+    expect((await manager.write(projectId, 'a.ts', 'mine', null)).kind).toBe('saved');
+    expect(await readFile(path.join(directory, 'a.ts'), 'utf8')).toBe('mine');
+
+    await rm(path.join(directory, 'a.ts'));
+    expect(await manager.write(projectId, 'a.ts', 'again', version)).toEqual({ kind: 'changedOnDisk' });
   });
 });
 

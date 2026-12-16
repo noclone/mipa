@@ -34,6 +34,7 @@ export const PaneContent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('diff'), target: DiffTarget }),
   z.object({ kind: z.literal('graph') }),
   z.object({ kind: z.literal('merge'), path: RelativePath }),
+  z.object({ kind: z.literal('explorer') }),
 ]);
 export type PaneContent = z.infer<typeof PaneContent>;
 

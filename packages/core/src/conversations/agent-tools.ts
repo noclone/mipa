@@ -94,6 +94,8 @@ const describePane = (
       return { ...base, kind: 'graph' };
     case 'merge':
       return { ...base, kind: 'merge', path: pane.content.path };
+    case 'explorer':
+      return { ...base, kind: 'explorer' };
   }
 };
 

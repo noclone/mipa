@@ -140,7 +140,7 @@ describe('core server and client', () => {
 
     const changes: string[] = [];
     client.subscribeFilesChanged((changedProject, changedPath) => changes.push(`${changedProject}:${changedPath}`));
-    await client.request('files.watch', { projectId, paths: [''] });
+    await client.request('files.watch', { projectId, paths: [''], files: [] });
     await writeFile(path.join(directory, 'added.txt'), 'new');
     await expect.poll(() => changes).toEqual([`${projectId}:`]);
 

@@ -136,7 +136,7 @@ describe('loadWorkspace', () => {
   it('writes the agreed format', () => {
     expect(JSON.parse(serializeWorkspace(sample()))).toEqual({
       format: 'mipa-workspace',
-      version: 21,
+      version: 22,
       workspace: {
         projects: [
           {
@@ -389,6 +389,35 @@ describe('loadWorkspace', () => {
     const loaded = await loadWorkspace(filePath);
     expect(loaded.status).toBe('loaded');
     expect(loaded.state.settings.resumeAfterRestart).toBe(true);
+  });
+
+  it('keeps a tab holding the file explorer', async () => {
+    const explorerTab: Tab = {
+      ...singleTab,
+      id: TabId.parse('t9'),
+      root: { kind: 'pane', id: PaneId.parse('a9'), content: { kind: 'explorer' } },
+      panesByRecency: [PaneId.parse('a9')],
+    };
+    const base = sample();
+    const state = applyEvent(base, base.revision + 1, {
+      type: 'tab.created',
+      projectId: ProjectId.parse('p1'),
+      tab: explorerTab,
+      index: 2,
+    });
+    const store = new WorkspaceStore(filePath);
+    store.schedule(state);
+    await store.flush();
+    const loaded = await loadWorkspace(filePath);
+    expect(loaded.state.projects[0]?.tabs[2]).toEqual(explorerTab);
+  });
+
+  it('reads a version 21 file, from before the file explorer could open in a tab', async () => {
+    const saved = JSON.parse(serializeWorkspace(sample()));
+    await writeRaw({ ...saved, version: 21 });
+    const loaded = await loadWorkspace(filePath);
+    expect(loaded.status).toBe('loaded');
+    expect(loaded.state.projects).toEqual(sample().projects);
   });
 
   it('reads a version 20 file, from before diff tabs could show a submodule', async () => {
@@ -664,7 +693,7 @@ describe('loadWorkspace', () => {
   });
 
   it('refuses a file from a newer mipa and leaves it untouched', async () => {
-    const newer = JSON.stringify({ format: 'mipa-workspace', version: 22, workspace: {} });
+    const newer = JSON.stringify({ format: 'mipa-workspace', version: 23, workspace: {} });
     await writeRaw(newer);
     await expect(loadWorkspace(filePath)).rejects.toBeInstanceOf(NewerWorkspaceFormatError);
     expect(await readFile(filePath, 'utf8')).toBe(newer);

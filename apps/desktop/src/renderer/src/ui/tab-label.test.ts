@@ -211,6 +211,16 @@ describe('tabLabel', () => {
     });
   });
 
+  it('names the file explorer tab Files, with the project folder as its detail', () => {
+    expect(tabLabel(singlePaneTab({ kind: 'explorer' }), project, context())).toEqual({
+      icon: 'files',
+      text: 'Files',
+      automatic: 'Files',
+      detail: project.rootPath,
+      change: null,
+    });
+  });
+
   it('names a merge tab after the conflicted file', () => {
     expect(tabLabel(singlePaneTab({ kind: 'merge', path: 'docs/README.md' }), project, context())).toEqual({
       icon: 'diff',

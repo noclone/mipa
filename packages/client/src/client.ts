@@ -126,6 +126,7 @@ export class CoreClient {
   readonly #conversationStatuses: Map<ConversationId, ConversationStatus>;
   readonly #conversationStatusListeners = new Set<ConversationStatusListener>();
   readonly #filesListeners = new Set<FilesChangeListener>();
+  readonly #fileContentListeners = new Set<FilesChangeListener>();
   readonly #gitListeners = new Set<GitChangeListener>();
   readonly #restartListeners = new Set<(report: RestartReport) => void>();
   readonly #usageListeners = new Set<(usage: ClaudeUsage) => void>();
@@ -259,6 +260,11 @@ export class CoreClient {
   subscribeFilesChanged(listener: FilesChangeListener): () => void {
     this.#filesListeners.add(listener);
     return () => this.#filesListeners.delete(listener);
+  }
+
+  subscribeFileContentChanged(listener: FilesChangeListener): () => void {
+    this.#fileContentListeners.add(listener);
+    return () => this.#fileContentListeners.delete(listener);
   }
 
   subscribeGitChanged(listener: GitChangeListener): () => void {
@@ -417,6 +423,11 @@ export class CoreClient {
       }
       case 'files.changed':
         for (const listener of this.#filesListeners) {
+          listener(message.projectId, message.path);
+        }
+        return;
+      case 'files.contentChanged':
+        for (const listener of this.#fileContentListeners) {
           listener(message.projectId, message.path);
         }
         return;

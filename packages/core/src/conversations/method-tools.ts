@@ -146,6 +146,8 @@ export const METHOD_EXPOSURE: MethodExposure = {
   'files.list': read('List a folder of a project, relative to its root ("" for the root).'),
   'files.find': read('Find files of a project by a fuzzy query on their path.'),
   'files.watch': excluded(STREAM),
+  'files.read': excluded('agents read files with their own tools'),
+  'files.write': excluded('agents edit files with their own tools'),
   'git.status': read(
     'Git status of a project: branch, upstream, operation in progress, changes, conflicts, and the changes inside its submodules.',
   ),
@@ -183,6 +185,9 @@ export const METHOD_EXPOSURE: MethodExposure = {
   'git.rebaseOntoBase': write('Rebase the branch of a project onto a base.'),
   'git.remote': write('Push, force push, publish, pull, fast-forward, fetch or sync the branch of a project.'),
   'graph.open': write('Open the commit graph of a project in a tab. Returns the tab.'),
+  'explorer.open': write(
+    'Open the file explorer of a project in a tab, with the tree beside an editor of the selected file. Returns the tab.',
+  ),
   'diff.open': write('Open a diff of a project in a tab, as a preview unless keep is true. Returns the tab.'),
   'tab.keep': write('Keep a preview tab, so the next preview does not replace it.'),
   'terminal.attach': excluded(STREAM),

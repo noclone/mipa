@@ -8,7 +8,7 @@ import { Index } from './primitives';
 import { TerminalStatus } from './terminal-status';
 import { WorktreeCreation } from './worktrees';
 
-export const PROTOCOL_VERSION = 48;
+export const PROTOCOL_VERSION = 49;
 
 export const RequestId = Index;
 
@@ -57,6 +57,7 @@ export const ServerMessage = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('terminal.status'), terminalId: TerminalId, status: TerminalStatus.nullable() }),
   z.object({ kind: z.literal('files.changed'), projectId: ProjectId, path: RelativePath }),
+  z.object({ kind: z.literal('files.contentChanged'), projectId: ProjectId, path: RelativePath }),
   z.object({ kind: z.literal('git.changed'), projectId: ProjectId }),
   z.object({ kind: z.literal('restart.changed'), report: RestartReport }),
   z.object({ kind: z.literal('usage.changed'), usage: ClaudeUsage }),
