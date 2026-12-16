@@ -423,6 +423,7 @@ describe('settings', () => {
         defaultPermissionMode: 'acceptEdits',
         resumeAfterRestart: true,
         preventSleep: true,
+        terminalFont: null,
         workspaces: DEFAULT_WORKSPACE_SETTINGS,
       },
     });
@@ -430,6 +431,7 @@ describe('settings', () => {
       defaultPermissionMode: 'acceptEdits',
       resumeAfterRestart: true,
       preventSleep: true,
+      terminalFont: null,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     });
     expect(state.settings.defaultPermissionMode).toBe('default');

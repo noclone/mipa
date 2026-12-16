@@ -3262,6 +3262,49 @@ try {
       JSON.stringify(afterCrash.slice(0, 300)),
     );
     await shot('t3-after-crash');
+  } else if (phase === 'termfont') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'termfont' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const paneId = panesOf(activeTabOf((await freshState()).projects.find((p) => p.id === projectId)).root)[0].id;
+    const { terminalId } = await core.call('pane.openTerminal', { paneId });
+    check('the terminal font is the default one', (await freshState()).settings.terminalFont === null);
+    await core.call('terminal.input', {
+      terminalId,
+      data: "clear; printf 'icons: \\uf07b \\ue5ff \\uf015 \\ue0b0 \\U000f0219 done\\n'\r",
+    });
+    await waitFor(
+      'the icons are printed',
+      `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes('done'))`,
+      15000,
+    );
+    await evaluate(`document.fonts.load('13px "Symbols Nerd Font Mono"', '')`);
+    await sleep(500);
+    check(
+      'the bundled symbols font is loaded',
+      await evaluate(`document.fonts.check('13px "Symbols Nerd Font Mono"', '')`),
+    );
+    const family = `getComputedStyle(document.querySelector('.xterm-rows')).fontFamily`;
+    check(
+      'the terminal falls back on the bundled symbols',
+      (await evaluate(family)).includes('Symbols Nerd Font Mono'),
+      await evaluate(family),
+    );
+    await shot('tf1-default-font-icons');
+    await clickText('.shortcuts .row', 'Settings');
+    const input = `document.querySelector('[aria-labelledby=terminal-font]')`;
+    await waitFor('the terminal font setting is shown', `${input} !== null`, 5000);
+    await evaluate(`${input}.scrollIntoView({ block: 'center' })`);
+    await shot('tf2-font-setting');
+    await evaluate(
+      `(() => { const i = ${input}; i.value = 'Liberation Mono'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); })()`,
+    );
+    await sleep(800);
+    check('the terminal font is saved', (await freshState()).settings.terminalFont === 'Liberation Mono');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await waitFor('the terminal uses the chosen font first', `${family}.startsWith('"Liberation Mono"')`, 5000);
+    check('the symbols still follow the chosen font', (await evaluate(family)).includes('Symbols Nerd Font Mono'));
+    await shot('tf3-chosen-font-icons');
   } else if (phase === 'links') {
     const URL_TEXT = 'http://127.0.0.1:8000/docs';
     const { projectId } = await core.call('project.add', { rootPath: projectDir });

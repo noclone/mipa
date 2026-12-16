@@ -3,7 +3,7 @@ import { layoutTerminalIds, type TerminalId, type WorkspaceState } from '@mipa/p
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { type ITheme, Terminal } from '@xterm/xterm';
-import { type InjectionKey, inject, type Ref, readonly, ref, watch } from 'vue';
+import { computed, type InjectionKey, inject, type Ref, readonly, ref, watch } from 'vue';
 import type { CoreConnection } from './connection';
 import {
   sameFindToggles,
@@ -11,6 +11,7 @@ import {
   type TerminalFindToggles,
   terminalSearchOptions,
 } from './terminal-find';
+import { terminalFontFamily } from './terminal-font';
 import { createTerminalLinks } from './terminal-links';
 
 const SCROLLBACK_LINES = 5000;
@@ -43,13 +44,13 @@ export class TerminalHost {
   #resizeTimer: ReturnType<typeof setTimeout> | null = null;
   #findToggles: TerminalFindToggles | null = null;
 
-  constructor(terminalId: TerminalId, connection: CoreConnection, openLink: (url: string) => void) {
+  constructor(terminalId: TerminalId, connection: CoreConnection, openLink: (url: string) => void, fontFamily: string) {
     this.terminalId = terminalId;
     this.#connection = connection;
     this.#element.className = 'terminal-host';
     this.#terminal = new Terminal({
       scrollback: SCROLLBACK_LINES,
-      fontFamily: 'ui-monospace, "DejaVu Sans Mono", monospace',
+      fontFamily,
       fontSize: 13,
       theme: currentTheme(),
       allowProposedApi: true,
@@ -82,6 +83,13 @@ export class TerminalHost {
 
   focus(): void {
     this.#terminal.focus();
+  }
+
+  setFontFamily(fontFamily: string): void {
+    if (this.#terminal.options.fontFamily !== fontFamily) {
+      this.#terminal.options.fontFamily = fontFamily;
+      this.fit();
+    }
   }
 
   requestFind(): void {
@@ -211,9 +219,10 @@ const workspaceTerminalIds = (state: WorkspaceState | null): Set<TerminalId> =>
 
 export const createTerminalHosts = (connection: CoreConnection, openLink: (url: string) => void): TerminalHosts => {
   const hosts = new Map<TerminalId, TerminalHost>();
+  const fontFamily = computed(() => terminalFontFamily(connection.workspace.value?.settings.terminalFont ?? null));
 
   const create = (terminalId: TerminalId): TerminalHost => {
-    const host = new TerminalHost(terminalId, connection, openLink);
+    const host = new TerminalHost(terminalId, connection, openLink, fontFamily.value);
     hosts.set(terminalId, host);
     return host;
   };
@@ -237,6 +246,12 @@ export const createTerminalHosts = (connection: CoreConnection, openLink: (url: 
     },
     { immediate: true },
   );
+
+  watch(fontFamily, (family) => {
+    for (const host of hosts.values()) {
+      host.setFontFamily(family);
+    }
+  });
 
   return {
     acquire: (terminalId) => hosts.get(terminalId) ?? create(terminalId),

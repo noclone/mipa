@@ -136,7 +136,7 @@ describe('loadWorkspace', () => {
   it('writes the agreed format', () => {
     expect(JSON.parse(serializeWorkspace(sample()))).toEqual({
       format: 'mipa-workspace',
-      version: 19,
+      version: 20,
       workspace: {
         projects: [
           {
@@ -206,6 +206,7 @@ describe('loadWorkspace', () => {
           defaultPermissionMode: 'default',
           resumeAfterRestart: true,
           preventSleep: true,
+          terminalFont: null,
           workspaces: DEFAULT_WORKSPACE_SETTINGS,
         },
       },
@@ -337,6 +338,7 @@ describe('loadWorkspace', () => {
       defaultPermissionMode: 'default',
       resumeAfterRestart: true,
       preventSleep: true,
+      terminalFont: null,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     });
     expect(loaded.state.conversations[0]?.effort).toBeNull();
@@ -387,6 +389,15 @@ describe('loadWorkspace', () => {
     const loaded = await loadWorkspace(filePath);
     expect(loaded.status).toBe('loaded');
     expect(loaded.state.settings.resumeAfterRestart).toBe(true);
+  });
+
+  it('reads a version 19 file, whose settings keep the default terminal font', async () => {
+    const saved = JSON.parse(serializeWorkspace(sample()));
+    delete saved.workspace.settings.terminalFont;
+    await writeRaw({ ...saved, version: 19 });
+    const loaded = await loadWorkspace(filePath);
+    expect(loaded.status).toBe('loaded');
+    expect(loaded.state.settings.terminalFont).toBeNull();
   });
 
   it('reads a version 18 file, whose conversations left no session with a clear', async () => {
@@ -636,6 +647,7 @@ describe('loadWorkspace', () => {
       defaultPermissionMode: 'acceptEdits' as const,
       resumeAfterRestart: false,
       preventSleep: false,
+      terminalFont: 'Fira Code',
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     };
     store.schedule({ ...sample(), settings });
@@ -644,7 +656,7 @@ describe('loadWorkspace', () => {
   });
 
   it('refuses a file from a newer mipa and leaves it untouched', async () => {
-    const newer = JSON.stringify({ format: 'mipa-workspace', version: 20, workspace: {} });
+    const newer = JSON.stringify({ format: 'mipa-workspace', version: 21, workspace: {} });
     await writeRaw(newer);
     await expect(loadWorkspace(filePath)).rejects.toBeInstanceOf(NewerWorkspaceFormatError);
     expect(await readFile(filePath, 'utf8')).toBe(newer);

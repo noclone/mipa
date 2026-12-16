@@ -72,6 +72,7 @@ describe('conversation commands', () => {
         defaultPermissionMode: 'acceptEdits',
         resumeAfterRestart: true,
         preventSleep: true,
+        terminalFont: null,
         workspaces: DEFAULT_WORKSPACE_SETTINGS,
       },
     });
@@ -79,6 +80,7 @@ describe('conversation commands', () => {
       defaultPermissionMode: 'acceptEdits',
       resumeAfterRestart: true,
       preventSleep: true,
+      terminalFont: null,
       workspaces: DEFAULT_WORKSPACE_SETTINGS,
     });
     await workspace.execute('pane.openConversation', { paneId: pane(), conversationId: null });

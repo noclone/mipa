@@ -135,6 +135,7 @@ export const Settings = z.object({
   defaultPermissionMode: PermissionMode,
   resumeAfterRestart: z.boolean().default(true),
   preventSleep: z.boolean().default(true),
+  terminalFont: z.string().min(1).nullable().default(null),
   workspaces: WorkspaceSettings.default(DEFAULT_WORKSPACE_SETTINGS),
 });
 export type Settings = z.infer<typeof Settings>;
@@ -143,6 +144,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultPermissionMode: 'default',
   resumeAfterRestart: true,
   preventSleep: true,
+  terminalFont: null,
   workspaces: DEFAULT_WORKSPACE_SETTINGS,
 };
 

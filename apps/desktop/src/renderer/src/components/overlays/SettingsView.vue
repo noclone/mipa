@@ -36,6 +36,10 @@ const save = async (change: Partial<Settings>): Promise<void> => {
 
 const choose = (mode: PermissionMode): Promise<void> => save({ defaultPermissionMode: mode });
 
+const terminalFont = ref(settings.value.terminalFont ?? '');
+const saveTerminalFont = (): Promise<void> =>
+  save({ terminalFont: terminalFont.value.trim() === '' ? null : terminalFont.value.trim() });
+
 const workspaces = computed(() => settings.value.workspaces);
 const saveWorkspaces = (change: Partial<WorkspaceSettings>): Promise<void> =>
   save({ workspaces: { ...workspaces.value, ...change } });
@@ -182,6 +186,22 @@ const runCleanup = async (): Promise<void> => {
         >
           <span class="knob" />
         </button>
+      </div>
+      <h3 class="group-title">Terminal</h3>
+      <div class="field-row">
+        <div id="terminal-font" class="section-title">Font</div>
+        <p class="help">Name of a monospace font installed on this computer. Leave empty for the default font.</p>
+        <div class="inline">
+          <input
+            v-model="terminalFont"
+            class="text-input"
+            aria-labelledby="terminal-font"
+            placeholder="DejaVu Sans Mono"
+            spellcheck="false"
+            @change="saveTerminalFont"
+          />
+        </div>
+        <p class="help">Nerd Font icons show with any font.</p>
       </div>
       <h3 class="group-title">Workspaces</h3>
       <div class="field-row">

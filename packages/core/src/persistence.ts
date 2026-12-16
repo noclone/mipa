@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { writeAtomically } from './atomic-file';
 
 export const WORKSPACE_FORMAT = 'mipa-workspace';
-export const WORKSPACE_FORMAT_VERSION = 19;
+export const WORKSPACE_FORMAT_VERSION = 20;
 
 const SavedWorkspace = WorkspaceState.omit({ revision: true });
 type SavedWorkspace = z.infer<typeof SavedWorkspace>;
@@ -34,6 +34,7 @@ const PersistedWorkspace = z.discriminatedUnion('version', [
       z.literal(16),
       z.literal(17),
       z.literal(18),
+      z.literal(19),
       z.literal(WORKSPACE_FORMAT_VERSION),
     ]),
     workspace: SavedWorkspace,
@@ -152,6 +153,7 @@ const parseWorkspace = (content: string): WorkspaceState => {
     persisted.version === 16 ||
     persisted.version === 17 ||
     persisted.version === 18 ||
+    persisted.version === 19 ||
     persisted.version === WORKSPACE_FORMAT_VERSION
   ) {
     return rebuild(persisted.workspace);
