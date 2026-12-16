@@ -204,8 +204,8 @@ const setup = (options: { transcript?: readonly unknown[] } = {}) => {
     sequences,
     files,
     conversations: () => conversations,
-    transcript: async (sessionId) => {
-      transcripts.push(sessionId);
+    transcript: async ({ sessionId, directory }) => {
+      transcripts.push(`${sessionId} in ${directory}`);
       return options.transcript ?? [];
     },
     watchLogin: (changed) => {
@@ -427,14 +427,14 @@ describe('RemoteControl', () => {
     ];
     const { remote, client, sequences, conversations, transcripts } = setup({ transcript: history });
     sequences.set(CONVERSATION, 42);
-    remote.connect(CONVERSATION, SESSION, 'sdk-1');
+    remote.connect(CONVERSATION, SESSION, { sessionId: 'sdk-1', directory: '/work/app' });
     await settle();
     expect(client.attaches).toEqual([{ sessionId: SESSION, sequenceNum: 42 }]);
     expect(conversations.states).toEqual([
       { state: 'connecting', error: null },
       { state: 'online', error: null },
     ]);
-    expect(transcripts).toEqual(['sdk-1']);
+    expect(transcripts).toEqual(['sdk-1 in /work/app']);
     expect(client.last.written).toEqual([
       { type: 'user', uuid: 'u1', session_id: 's', message: {}, parent_tool_use_id: null },
     ]);

@@ -178,9 +178,10 @@ describe('ConversationManager', () => {
     ]);
     const history: ConversationItem[] = [{ kind: 'user', id: 'u1', text: 'hello', at: null, attachments: [] }];
     let loads = 0;
-    provider.history = async (sessionId, upTo) => {
+    provider.history = async (sessionId, directory, upTo) => {
       loads++;
       expect(sessionId).toBe('session-1');
+      expect(directory).toBe('/work/app');
       expect(upTo).toBeNull();
       return { items: history, images: new Map() };
     };
@@ -1137,16 +1138,16 @@ describe('ConversationManager rewind', () => {
 
   it('forks the session before a later message, drops what followed and gives the message back', async () => {
     const { manager, provider, conversationId, conversation, client, second } = await twoTurns();
-    const forkPoints: [string, string][] = [];
-    provider.forkPoint = async (sessionId, messageId) => {
-      forkPoints.push([sessionId, messageId]);
+    const forkPoints: [string, string, string][] = [];
+    provider.forkPoint = async (sessionId, directory, messageId) => {
+      forkPoints.push([sessionId, directory, messageId]);
       return 'kept-entry';
     };
     const live = provider.last;
     expect(await manager.rewind(conversationId, second, { conversation: true, files: false })).toEqual({
       text: 'now the tests',
     });
-    expect(forkPoints).toEqual([['session-1', second]]);
+    expect(forkPoints).toEqual([['session-1', '/work/app', second]]);
     expect(live.closed).toBe(true);
     expect(live.calls).toEqual([]);
     expect(conversation()).toMatchObject({
@@ -1285,13 +1286,13 @@ describe('ConversationManager rewind', () => {
     await workspace.update(() => [
       { type: 'conversation.updated', conversation: { ...current, providerSessionId: 'session-1', forkAt: 'kept' } },
     ]);
-    const loads: [string, string | null][] = [];
-    provider.history = async (sessionId, upTo) => {
-      loads.push([sessionId, upTo]);
+    const loads: [string, string, string | null][] = [];
+    provider.history = async (sessionId, directory, upTo) => {
+      loads.push([sessionId, directory, upTo]);
       return { items: [], images: new Map() };
     };
     await manager.attach(conversationId, new RecordingClient());
-    expect(loads).toEqual([['session-1', 'kept']]);
+    expect(loads).toEqual([['session-1', '/work/app', 'kept']]);
   });
 });
 
@@ -1416,7 +1417,7 @@ describe('ConversationManager fork', () => {
     const { manager, provider, conversationId } = await answered();
     await manager.prompt(conversationId, textPrompt('now the tests'));
     const points: string[] = [];
-    provider.forkPoint = async (_sessionId, messageId) => {
+    provider.forkPoint = async (_sessionId, _directory, messageId) => {
       points.push(messageId);
       return 'before-the-reply';
     };

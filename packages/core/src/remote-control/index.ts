@@ -26,7 +26,6 @@ export interface RemoteControlSetup {
 
 export const createRemoteControl = async (setup: RemoteControlSetup): Promise<RemoteControl> => {
   const configDir = claudeConfigDir(setup.env);
-  const store = fullHistoryStore(configDir);
   const loginFile = credentialsPath(configDir);
   const accessToken = (): Promise<string | null> => readAccessToken(configDir);
   return new RemoteControl({
@@ -34,7 +33,8 @@ export const createRemoteControl = async (setup: RemoteControlSetup): Promise<Re
     files: setup.files ?? new ClaudeAiFiles({ accessToken, baseUrl: BRIDGE_BASE_URL }),
     sequences: await FileSequenceStore.open(path.join(setup.stateDir, 'remote-control.json')),
     conversations: setup.conversations,
-    transcript: (sessionId) => getSessionMessages(sessionId, { sessionStore: store }),
+    transcript: ({ sessionId, directory }) =>
+      getSessionMessages(sessionId, { sessionStore: fullHistoryStore(configDir, directory) }),
     watchLogin: (changed) => {
       const listener = (): void => changed();
       watchFile(loginFile, { interval: LOGIN_POLL_MS, persistent: false }, listener);

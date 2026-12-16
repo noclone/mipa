@@ -5,7 +5,7 @@ import { Workspace } from '../workspace';
 import { FakeProvider } from './fake-provider';
 import { ConversationManager } from './manager';
 import type { MirroredPermission, Prompt, SessionMirror } from './provider';
-import type { RemoteControlHub } from './remote-control-hub';
+import type { RemoteControlHub, TranscriptReplay } from './remote-control-hub';
 
 const SESSION = 'cse_remote';
 
@@ -40,8 +40,10 @@ class RecordingHub implements RemoteControlHub {
     return SESSION;
   }
 
-  connect(conversationId: ConversationId, sessionId: string, replay: string | null): void {
-    this.calls.push(`connect:${conversationId}:${sessionId}:${replay}`);
+  connect(conversationId: ConversationId, sessionId: string, replay: TranscriptReplay | null): void {
+    this.calls.push(
+      `connect:${conversationId}:${sessionId}:${replay === null ? null : `${replay.sessionId} in ${replay.directory}`}`,
+    );
   }
 
   async disconnect(conversationId: ConversationId): Promise<void> {
@@ -109,7 +111,7 @@ describe('ConversationManager remote control', () => {
     );
     await manager.setRemoteControl(conversationId, true);
     expect(conversation()?.remoteControlSessionId).toBe(SESSION);
-    expect(hub.calls).toEqual([`create:${conversationId}`, `connect:${conversationId}:${SESSION}:sdk-1`]);
+    expect(hub.calls).toEqual([`create:${conversationId}`, `connect:${conversationId}:${SESSION}:sdk-1 in /work/app`]);
   });
 
   it('reconnects instead of creating a second session when the conversation is already exposed', async () => {

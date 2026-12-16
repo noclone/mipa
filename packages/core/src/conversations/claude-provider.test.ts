@@ -1052,16 +1052,16 @@ describe('ClaudeProvider', () => {
         sessions: async () => [],
         sessionsIn: async () => [],
         session: async () => null,
-        messages: async (sessionId) => {
-          requested.push(['messages', sessionId]);
+        messages: async (sessionId, directory) => {
+          requested.push(['messages', sessionId, directory]);
           return messages;
         },
-        notifications: async (sessionId) => {
-          requested.push(['notifications', sessionId]);
+        notifications: async (sessionId, directory) => {
+          requested.push(['notifications', sessionId, directory]);
           return [];
         },
-        subagents: async (sessionId) => {
-          requested.push(['subagents', sessionId]);
+        subagents: async (sessionId, directory) => {
+          requested.push(['subagents', sessionId, directory]);
           return [
             {
               toolUseId: 'agent-call',
@@ -1107,7 +1107,7 @@ describe('ClaudeProvider', () => {
   it('rebuilds the history of a session and its subagents, cut at the fork point', async () => {
     const requested: unknown[] = [];
     const provider = transcriptProvider(sessionMessages, requested);
-    expect((await provider.history('session-1', 'u2')).items).toEqual([
+    expect((await provider.history('session-1', '/work/app', 'u2')).items).toEqual([
       { kind: 'user', id: 'u1', text: 'hello', at: Date.parse('2026-12-05T10:00:00.000Z'), attachments: [] },
       {
         kind: 'tool',
@@ -1131,17 +1131,17 @@ describe('ClaudeProvider', () => {
       { kind: 'assistant', id: 'm2:0', parentToolUseId: 'agent-call', text: 'Found it' },
     ]);
     expect(requested).toEqual([
-      ['messages', 'session-1'],
-      ['subagents', 'session-1'],
-      ['notifications', 'session-1'],
+      ['messages', 'session-1', '/work/app'],
+      ['subagents', 'session-1', '/work/app'],
+      ['notifications', 'session-1', '/work/app'],
     ]);
   });
 
   it('finds the message a rewind keeps: the one before the rewound message', async () => {
     const provider = transcriptProvider(sessionMessages);
-    expect(await provider.forkPoint('session-1', 'u3')).toBe('u2');
-    expect(await provider.forkPoint('session-1', 'u1')).toBeNull();
-    await expect(provider.forkPoint('session-1', 'missing')).rejects.toThrow('not in this session');
+    expect(await provider.forkPoint('session-1', '/work/app', 'u3')).toBe('u2');
+    expect(await provider.forkPoint('session-1', '/work/app', 'u1')).toBeNull();
+    await expect(provider.forkPoint('session-1', '/work/app', 'missing')).rejects.toThrow('not in this session');
   });
 
   it('forks from the last answer of a session, and has nothing to fork before one', async () => {
@@ -1150,8 +1150,10 @@ describe('ClaudeProvider', () => {
       { type: 'assistant', uuid: 'a1' },
       { type: 'user', uuid: 'u2' },
     ]);
-    expect(await provider.latestForkPoint('session-1')).toBe('a1');
-    expect(await transcriptProvider([{ type: 'user', uuid: 'u1' }]).latestForkPoint('session-1')).toBeNull();
+    expect(await provider.latestForkPoint('session-1', '/work/app')).toBe('a1');
+    expect(
+      await transcriptProvider([{ type: 'user', uuid: 'u1' }]).latestForkPoint('session-1', '/work/app'),
+    ).toBeNull();
   });
 
   it('lists the sessions of a directory and reads one session through its transcript files', async () => {

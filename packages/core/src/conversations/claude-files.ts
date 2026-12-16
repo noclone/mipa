@@ -83,9 +83,13 @@ const unfoldCompactions = (entries: SessionStoreEntry[]): SessionStoreEntry[] =>
   });
 };
 
-const sessionFile = async (configDir: string, sessionId: string): Promise<string | null> => {
+const sessionFile = async (configDir: string, sessionId: string, directory: string): Promise<string | null> => {
   const projects = path.join(configDir, 'projects');
   const name = `${sessionId}.jsonl`;
+  const own = projectSessionsDirectory(configDir, directory);
+  if ((await entriesOf(own)).includes(name)) {
+    return path.join(own, name);
+  }
   for (const project of await entriesOf(projects)) {
     if ((await entriesOf(path.join(projects, project))).includes(name)) {
       return path.join(projects, project, name);
@@ -94,10 +98,10 @@ const sessionFile = async (configDir: string, sessionId: string): Promise<string
   return null;
 };
 
-export const fullHistoryStore = (configDir: string): SessionStore => ({
+export const fullHistoryStore = (configDir: string, directory: string): SessionStore => ({
   append: () => Promise.reject(new Error('the full history store is read-only')),
   load: async ({ sessionId }) => {
-    const file = await sessionFile(configDir, sessionId);
+    const file = await sessionFile(configDir, sessionId, directory);
     if (file === null) {
       return null;
     }
@@ -121,7 +125,11 @@ const readMeta = async (file: string): Promise<{ toolUseId: string | null; depth
   };
 };
 
-const subagentsDirectory = async (configDir: string, sessionId: string): Promise<string | null> => {
+const subagentsDirectory = async (configDir: string, sessionId: string, directory: string): Promise<string | null> => {
+  const own = path.join(projectSessionsDirectory(configDir, directory), sessionId, 'subagents');
+  if ((await entriesOf(own)).length > 0) {
+    return own;
+  }
   const projects = path.join(configDir, 'projects');
   for (const project of await entriesOf(projects)) {
     const directory = path.join(projects, project, sessionId, 'subagents');
@@ -132,8 +140,12 @@ const subagentsDirectory = async (configDir: string, sessionId: string): Promise
   return null;
 };
 
-export const readSubagentTranscripts = async (configDir: string, sessionId: string): Promise<SubagentTranscript[]> => {
-  const directory = await subagentsDirectory(configDir, sessionId);
+export const readSubagentTranscripts = async (
+  configDir: string,
+  sessionId: string,
+  sessionDirectory: string,
+): Promise<SubagentTranscript[]> => {
+  const directory = await subagentsDirectory(configDir, sessionId, sessionDirectory);
   if (directory === null) {
     return [];
   }
@@ -177,8 +189,12 @@ export const taskNotificationsOf = (entries: readonly unknown[]): TaskNotificati
     return notification === null ? [] : [notification];
   });
 
-export const readTaskNotifications = async (configDir: string, sessionId: string): Promise<TaskNotification[]> => {
-  const file = await sessionFile(configDir, sessionId);
+export const readTaskNotifications = async (
+  configDir: string,
+  sessionId: string,
+  directory: string,
+): Promise<TaskNotification[]> => {
+  const file = await sessionFile(configDir, sessionId, directory);
   return file === null ? [] : taskNotificationsOf(parseLines(await readFile(file, 'utf8')));
 };
 

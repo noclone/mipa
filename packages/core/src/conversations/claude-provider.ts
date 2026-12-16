@@ -62,9 +62,9 @@ export interface TranscriptFiles {
   sessions(directory: string): Promise<ProviderSessionInfo[]>;
   sessionsIn(folder: string): Promise<FolderSessionInfo[]>;
   session(sessionId: string, directory: string): Promise<ProviderSessionInfo | null>;
-  messages(sessionId: string): Promise<unknown[]>;
-  subagents(sessionId: string): Promise<SubagentTranscript[]>;
-  notifications(sessionId: string): Promise<TaskNotification[]>;
+  messages(sessionId: string, directory: string): Promise<unknown[]>;
+  subagents(sessionId: string, directory: string): Promise<SubagentTranscript[]>;
+  notifications(sessionId: string, directory: string): Promise<TaskNotification[]>;
 }
 
 const sessionsOf = async (directory: string, includeProgrammatic: boolean): Promise<FolderSessionInfo[]> =>
@@ -78,7 +78,6 @@ const sessionsOf = async (directory: string, includeProgrammatic: boolean): Prom
     }));
 
 const sdkTranscriptFiles = (configDir: string): TranscriptFiles => {
-  const store = fullHistoryStore(configDir);
   return {
     sessions: async (directory) =>
       (await sessionsOf(directory, false)).map(({ directory: _directory, ...session }) => session),
@@ -94,9 +93,10 @@ const sdkTranscriptFiles = (configDir: string): TranscriptFiles => {
         ? null
         : { sessionId: session.sessionId, title: session.summary, lastActiveAt: session.lastModified };
     },
-    messages: (sessionId) => getSessionMessages(sessionId, { sessionStore: store }),
-    subagents: (sessionId) => readSubagentTranscripts(configDir, sessionId),
-    notifications: (sessionId) => readTaskNotifications(configDir, sessionId),
+    messages: (sessionId, directory) =>
+      getSessionMessages(sessionId, { sessionStore: fullHistoryStore(configDir, directory) }),
+    subagents: (sessionId, directory) => readSubagentTranscripts(configDir, sessionId, directory),
+    notifications: (sessionId, directory) => readTaskNotifications(configDir, sessionId, directory),
   };
 };
 
@@ -596,25 +596,25 @@ export class ClaudeProvider implements AgentProvider {
     return this.#transcripts.session(sessionId, directory);
   }
 
-  async history(sessionId: string, upTo: string | null): Promise<ProviderHistory> {
+  async history(sessionId: string, directory: string, upTo: string | null): Promise<ProviderHistory> {
     const [messages, subagents, notifications] = await Promise.all([
-      this.#transcripts.messages(sessionId),
-      this.#transcripts.subagents(sessionId),
-      this.#transcripts.notifications(sessionId),
+      this.#transcripts.messages(sessionId, directory),
+      this.#transcripts.subagents(sessionId, directory),
+      this.#transcripts.notifications(sessionId, directory),
     ]);
     return buildHistory(messages, subagents, { upTo, newId: this.#options.newId, notifications });
   }
 
-  async latestForkPoint(sessionId: string): Promise<string | null> {
-    const messages = await this.#transcripts.messages(sessionId);
+  async latestForkPoint(sessionId: string, directory: string): Promise<string | null> {
+    const messages = await this.#transcripts.messages(sessionId, directory);
     const last = messages.findLast(
       (message) => typeof message === 'object' && message !== null && 'type' in message && message.type === 'assistant',
     );
     return last === undefined ? null : uuidOf(last);
   }
 
-  async forkPoint(sessionId: string, messageId: string): Promise<string | null> {
-    const messages = await this.#transcripts.messages(sessionId);
+  async forkPoint(sessionId: string, directory: string, messageId: string): Promise<string | null> {
+    const messages = await this.#transcripts.messages(sessionId, directory);
     const position = messages.findIndex((message) => uuidOf(message) === messageId);
     if (position === -1) {
       throw new ForkPointMissingError(`the message ${messageId} is not in this session`);

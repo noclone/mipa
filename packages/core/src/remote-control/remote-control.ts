@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { ASK_USER_QUESTION } from '../conversations/claude-provider';
 import { promptContent } from '../conversations/prompt-content';
 import type { MirroredPermission, Prompt, SessionMirror } from '../conversations/provider';
-import type { RemoteControlHub } from '../conversations/remote-control-hub';
+import type { RemoteControlHub, TranscriptReplay } from '../conversations/remote-control-hub';
 import {
   type BridgeActivity,
   type BridgeCallbacks,
@@ -48,7 +48,7 @@ export interface RemoteControlOptions {
   readonly sequences: SequenceStore;
   readonly files: PhoneFiles;
   conversations(): RemoteConversations;
-  transcript(providerSessionId: string): Promise<readonly unknown[]>;
+  transcript(replay: TranscriptReplay): Promise<readonly unknown[]>;
   watchLogin(changed: () => void): () => void;
   log(message: string): void;
   schedule?(delayMs: number, run: () => void): () => void;
@@ -76,7 +76,7 @@ interface Link {
   cancelRetry: (() => void) | null;
   waitingLogin: boolean;
   stopped: boolean;
-  replay: string | null;
+  replay: TranscriptReplay | null;
   readonly asked: Map<string, string>;
   inbound: Promise<void>;
 }
@@ -272,7 +272,7 @@ export class RemoteControl implements RemoteControlHub {
     });
   }
 
-  connect(conversationId: ConversationId, sessionId: string, replay: string | null): void {
+  connect(conversationId: ConversationId, sessionId: string, replay: TranscriptReplay | null): void {
     if (this.#disposed) {
       return;
     }

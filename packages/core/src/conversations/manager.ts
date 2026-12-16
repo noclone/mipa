@@ -1008,7 +1008,7 @@ export class ConversationManager implements ConversationService {
 
   async #forkPointOf(runtime: Runtime, source: Conversation, sessionId: string): Promise<string> {
     if (runtime.status.activity === 'idle') {
-      const point = source.forkAt ?? (await this.#options.provider.latestForkPoint(sessionId));
+      const point = source.forkAt ?? (await this.#options.provider.latestForkPoint(sessionId, source.cwd));
       if (point === null) {
         throw new CommandError('conflict', NO_RESPONSE_TO_FORK);
       }
@@ -1016,7 +1016,9 @@ export class ConversationManager implements ConversationService {
     }
     const opening = turnOpening(runtime.items);
     const point =
-      opening === null ? null : await this.#options.provider.forkPoint(sessionId, opening.id).catch(() => null);
+      opening === null
+        ? null
+        : await this.#options.provider.forkPoint(sessionId, source.cwd, opening.id).catch(() => null);
     if (point === null) {
       throw new CommandError('conflict', FORK_WHILE_REPLYING);
     }
@@ -1145,7 +1147,13 @@ export class ConversationManager implements ConversationService {
       throw error;
     }
     await this.#updateConversation(conversationId, (current) => ({ ...current, remoteControlSessionId: sessionId }));
-    hub.connect(conversationId, sessionId, conversation.providerSessionId);
+    hub.connect(
+      conversationId,
+      sessionId,
+      conversation.providerSessionId === null
+        ? null
+        : { sessionId: conversation.providerSessionId, directory: conversation.cwd },
+    );
   }
 
   remoteControlChanged(conversationId: ConversationId, status: RemoteControlStatus | null): void {
@@ -1223,7 +1231,7 @@ export class ConversationManager implements ConversationService {
     const forkAt =
       first || conversation.providerSessionId === null
         ? null
-        : await this.#options.provider.forkPoint(conversation.providerSessionId, messageId);
+        : await this.#options.provider.forkPoint(conversation.providerSessionId, conversation.cwd, messageId);
     this.#closeSession(runtime);
     await this.#updateConversation(conversationId, (current) => ({
       ...current,
@@ -1331,15 +1339,15 @@ export class ConversationManager implements ConversationService {
 
   async #loadHistory(runtime: Runtime, conversation: Conversation): Promise<void> {
     if (conversation.providerSessionId !== null) {
-      await this.#loadTranscript(runtime, conversation.providerSessionId, conversation.forkAt);
+      await this.#loadTranscript(runtime, conversation.providerSessionId, conversation.cwd, conversation.forkAt);
     }
     this.#showInterruption(runtime);
     await this.#showLastCopy(runtime);
   }
 
-  async #loadTranscript(runtime: Runtime, sessionId: string, forkAt: string | null): Promise<void> {
+  async #loadTranscript(runtime: Runtime, sessionId: string, directory: string, forkAt: string | null): Promise<void> {
     try {
-      const history = await this.#options.provider.history(sessionId, forkAt);
+      const history = await this.#options.provider.history(sessionId, directory, forkAt);
       for (const [itemId, images] of history.images) {
         runtime.apply({ type: 'images', itemId, images });
       }

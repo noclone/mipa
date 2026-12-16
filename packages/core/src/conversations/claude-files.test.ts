@@ -48,7 +48,7 @@ describe('readSubagentTranscripts', () => {
     await writeFile(path.join(directory, 'agent-a2.jsonl'), lines([{ type: 'user', uuid: 'y1', message: {} }]));
     await writeFile(path.join(directory, 'notes.txt'), 'ignored');
 
-    const transcripts = await readSubagentTranscripts(configDir, 'session-1');
+    const transcripts = await readSubagentTranscripts(configDir, 'session-1', '/work/app');
     const byTool = new Map(transcripts.map((transcript) => [transcript.toolUseId, transcript]));
     expect(transcripts).toHaveLength(2);
     expect(byTool.get('agent-call')?.depth).toBe(2);
@@ -74,8 +74,8 @@ describe('readSubagentTranscripts', () => {
   });
 
   it('finds nothing for a session without subagents or without a projects folder', async () => {
-    expect(await readSubagentTranscripts(configDir, 'session-1')).toEqual([]);
-    expect(await readSubagentTranscripts(path.join(configDir, 'missing'), 'session-1')).toEqual([]);
+    expect(await readSubagentTranscripts(configDir, 'session-1', '/work/app')).toEqual([]);
+    expect(await readSubagentTranscripts(path.join(configDir, 'missing'), 'session-1', '/work/app')).toEqual([]);
   });
 
   it('uses CLAUDE_CONFIG_DIR when it is set, like the CLI', () => {
@@ -126,7 +126,9 @@ const writeSession = async (entries: object[]): Promise<void> => {
 };
 
 const historyUuids = async (): Promise<string[]> =>
-  (await getSessionMessages(SESSION, { sessionStore: fullHistoryStore(configDir) })).map((message) => message.uuid);
+  (await getSessionMessages(SESSION, { sessionStore: fullHistoryStore(configDir, '/work/app') })).map(
+    (message) => message.uuid,
+  );
 
 describe('fullHistoryStore', () => {
   it('keeps the conversation from before a compaction, in the order it happened', async () => {
@@ -157,9 +159,45 @@ describe('fullHistoryStore', () => {
   });
 
   it('finds no session that is not on disk, and refuses writes', async () => {
-    const store = fullHistoryStore(configDir);
+    const store = fullHistoryStore(configDir, '/work/app');
     expect(await store.load({ projectKey: 'work', sessionId: SESSION })).toBeNull();
     await expect(store.append({ projectKey: 'work', sessionId: SESSION }, [])).rejects.toThrow('read-only');
+  });
+});
+
+describe('a session copied into another project', () => {
+  const place = async (folder: string, entries: object[], agent: string): Promise<void> => {
+    const directory = path.join(configDir, 'projects', folder);
+    await mkdir(path.join(directory, SESSION, 'subagents'), { recursive: true });
+    await writeFile(path.join(directory, `${SESSION}.jsonl`), lines(entries));
+    await writeFile(
+      path.join(directory, SESSION, 'subagents', `agent-${agent}.jsonl`),
+      lines([{ type: 'user', uuid: agent, message: {} }]),
+    );
+  };
+
+  beforeEach(async () => {
+    await place('-work-app', [user(1, null, 'first'), assistant(2, 1, 'one')], 'old');
+    await place(
+      '-work-moved',
+      [user(1, null, 'first'), assistant(2, 1, 'one'), user(3, 2, 'second'), assistant(4, 3, 'two')],
+      'new',
+    );
+  });
+
+  it("reads the copy in the conversation's own folder, not the one it was moved from", async () => {
+    const messages = await getSessionMessages(SESSION, { sessionStore: fullHistoryStore(configDir, '/work/moved') });
+    expect(messages.map((message) => message.uuid)).toEqual([1, 2, 3, 4].map(uuid));
+    const subagents = await readSubagentTranscripts(configDir, SESSION, '/work/moved');
+    expect(subagents.map((transcript) => transcript.messages[0])).toMatchObject([{ uuid: 'new' }]);
+  });
+
+  it('falls back on another folder when its own folder has no copy', async () => {
+    const messages = await getSessionMessages(SESSION, {
+      sessionStore: fullHistoryStore(configDir, '/work/elsewhere'),
+    });
+    expect(messages.length).toBeGreaterThan(0);
+    expect(await readSubagentTranscripts(configDir, SESSION, '/work/elsewhere')).toHaveLength(1);
   });
 });
 
@@ -191,14 +229,14 @@ describe('readTaskNotifications', () => {
       user(4, 3, notification('agent', 'completed'), { origin: { kind: 'task-notification' } }),
       user(5, 4, notification('fake', 'completed')),
     ]);
-    expect(await readTaskNotifications(configDir, SESSION)).toEqual([
+    expect(await readTaskNotifications(configDir, SESSION, '/work/app')).toEqual([
       { taskId: null, toolUseId: 'bash', status: 'failed', summary: 'bash failed', result: null },
       { taskId: null, toolUseId: 'agent', status: 'completed', summary: 'agent completed', result: null },
     ]);
   });
 
   it('finds none for a session that is not on disk', async () => {
-    expect(await readTaskNotifications(configDir, SESSION)).toEqual([]);
+    expect(await readTaskNotifications(configDir, SESSION, '/work/app')).toEqual([]);
   });
 });
 

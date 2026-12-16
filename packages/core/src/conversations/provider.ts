@@ -148,9 +148,9 @@ export interface ProviderSession {
 
 export interface AgentProvider {
   open(options: ProviderSessionOptions, listener: ProviderListener): ProviderSession;
-  history(sessionId: string, upTo: string | null): Promise<ProviderHistory>;
-  forkPoint(sessionId: string, messageId: string): Promise<string | null>;
-  latestForkPoint(sessionId: string): Promise<string | null>;
+  history(sessionId: string, directory: string, upTo: string | null): Promise<ProviderHistory>;
+  forkPoint(sessionId: string, directory: string, messageId: string): Promise<string | null>;
+  latestForkPoint(sessionId: string, directory: string): Promise<string | null>;
   listSessions(directory: string): Promise<ProviderSessionInfo[]>;
   listSessionsIn(folder: string): Promise<FolderSessionInfo[]>;
   sessionInfo(sessionId: string, directory: string): Promise<ProviderSessionInfo | null>;
