@@ -1808,6 +1808,84 @@ try {
       JSON.stringify(fs.readFileSync(file, 'utf8')),
     );
     await shot('n2-closed');
+  } else if (phase === 'explorer') {
+    const run = (command) => execSync(command, { cwd: projectDir, stdio: 'pipe' }).toString();
+    const files = {
+      '.github/workflows/ci.yml': 'on: push\n',
+      '.gitignore': 'node_modules\ndist\n',
+      Dockerfile: 'FROM scratch\n',
+      'README.md': '# App\n',
+      'package.json': '{}\n',
+      'src/main.ts': 'export {};\n',
+      'src/App.vue': '<template></template>\n',
+      'src/styles.css': 'a {}\n',
+      'src/lib/util.js': 'export {};\n',
+      'src/lib/parser.rs': 'fn main() {}\n',
+      'src/lib/tool.py': 'pass\n',
+      'src/lib/data.unknownext': '\n',
+      'tests/main.test.ts': 'export {};\n',
+      'logs/app.log': '\n',
+      'scripts/build.sh': 'true\n',
+      'node_modules/pkg/index.js': '\n',
+      'dist/out.js': '\n',
+    };
+    for (const [name, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(projectDir, name)), { recursive: true });
+      fs.writeFileSync(path.join(projectDir, name), content);
+    }
+    run('git init -q -b main && git config user.name Ada && git config user.email ada@example.com');
+    run('git add -A && git commit -q -m "Initial commit"');
+    fs.writeFileSync(path.join(projectDir, 'src/main.ts'), 'export const changed = 1;\n');
+    fs.writeFileSync(path.join(projectDir, 'src/new.ts'), 'export {};\n');
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await waitFor(
+      'explorer shows the tree',
+      `[...document.querySelectorAll('.file-explorer [role=treeitem]')].some((x) => x.innerText.trim() === 'src')`,
+      8000,
+    );
+    const openFolder = async (name, depth) => {
+      const row = await evaluate(
+        `(() => { const r = [...document.querySelectorAll('.file-explorer [role=treeitem]')].find((x) => x.innerText.trim() === ${JSON.stringify(name)} && x.getAttribute('aria-level') === '${depth}')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+      await click(row.x, row.y);
+      await sleep(400);
+    };
+    await openFolder('src', 1);
+    await openFolder('lib', 2);
+    await openFolder('tests', 1);
+    await openFolder('node_modules', 1);
+    const icons = await evaluate(
+      `Object.fromEntries([...document.querySelectorAll('.file-explorer [role=treeitem]')].map((x) => { const img = x.querySelector('img.kind'); return [x.innerText.trim(), { loaded: img.complete && img.naturalWidth > 0, src: img.getAttribute('src') }]; }))`,
+    );
+    console.log('INFO icons', Object.keys(icons).join(' '));
+    check(
+      'every row shows a loaded icon',
+      Object.values(icons).every((icon) => icon.loaded),
+      JSON.stringify(Object.entries(icons).filter(([, icon]) => !icon.loaded)),
+    );
+    const distinct = new Set(
+      ['main.ts', 'App.vue', 'styles.css', 'util.js', 'parser.rs', 'tool.py'].map((n) => icons[n]?.src),
+    );
+    check('file types get different icons', distinct.size === 6, String(distinct.size));
+    check(
+      'special and ignored folders get their own icons',
+      new Set(['src', 'tests', 'node_modules', '.github', 'scripts'].map((n) => icons[n]?.src)).size === 5,
+    );
+    const guides = await evaluate(
+      `[...document.querySelectorAll('.file-explorer [role=treeitem]')].find((x) => x.innerText.trim() === 'util.js').querySelectorAll('.guide').length`,
+    );
+    check('a row at depth 3 has two indent guides', guides === 2, String(guides));
+    await waitFor(
+      'changed files are coloured',
+      `[...document.querySelectorAll('.file-explorer .name.git-modified')].some((x) => x.innerText.trim() === 'main.ts')`,
+      8000,
+    );
+    check(
+      'no git letter beside the names',
+      (await evaluate(`document.querySelectorAll('.file-explorer .git-letter').length`)) === 0,
+    );
+    await shot('e1-explorer');
   } else if (phase === 'reminder') {
     const MESSAGE =
       '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';

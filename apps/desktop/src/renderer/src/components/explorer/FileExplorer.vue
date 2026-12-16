@@ -5,7 +5,9 @@ import { EXPLORER_ELEMENT_CLASS, useExplorerPanel } from '../../explorer/explore
 import { searchRows, type TreeKey, type TreeRow, treeKeyAction, treeRows } from '../../explorer/explorer-tree';
 import { useFileActions } from '../../explorer/file-actions';
 import { useFileExplorer } from '../../explorer/file-explorer';
-import { changeLetter, explorerDecorations } from '../../git/change-rows';
+import { entryIconUrl } from '../../explorer/file-icon-urls';
+import { entryIcon } from '../../explorer/file-icons';
+import { explorerDecorations } from '../../git/change-rows';
 import { useGitStore } from '../../git/git-store';
 import { useContextMenus } from '../../ui/context-menus';
 import { useUi } from '../../ui/ui-state';
@@ -49,7 +51,12 @@ const loaded = computed(() => files.value?.listings.value.has('') ?? false);
 const rootError = computed(() => files.value?.rootError.value ?? null);
 const canCollapse = computed(() => search.value === null && (files.value?.expanded.value.size ?? 0) > 0);
 
+const INDENT = 14;
+const ROW_START = 6;
+
 const rowId = (index: number): string => `explorer-row-${index}`;
+const rowIcon = (row: TreeRow): string => entryIconUrl(entryIcon(row.name, row.kind, row.ignored));
+const guideLeft = (level: number): string => `${ROW_START + level * INDENT + INDENT / 2}px`;
 const activeIndex = computed(() => rows.value.findIndex((row) => row.path === selected.value));
 
 const select = (path: RelativePath | null): void => {
@@ -254,30 +261,25 @@ watch(
         :id="rowId(index)"
         :key="row.path"
         class="row"
-        :class="{ selected: row.path === selected, ignored: row.ignored }"
+        :class="[row.kind, { selected: row.path === selected, ignored: row.ignored }]"
         role="treeitem"
         tabindex="-1"
         :aria-level="row.depth + 1"
         :aria-expanded="row.kind === 'directory' ? row.expanded : undefined"
         :aria-selected="row.path === selected"
         :title="row.path"
-        :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
+        :style="{ paddingLeft: `${ROW_START + row.depth * INDENT}px` }"
         @mousedown.left.prevent="activate(row)"
         @contextmenu="openMenu($event, row)"
       >
+        <span v-for="level in row.depth" :key="level" class="guide" :style="{ left: guideLeft(level - 1) }" />
         <span class="chevron">
           <AppIcon v-if="row.kind === 'directory'" :name="row.expanded ? 'chevronDown' : 'chevronRight'" :size="12" />
         </span>
-        <span class="kind"><AppIcon :name="row.kind === 'directory' ? 'folder' : 'file'" :size="14" /></span>
+        <img class="kind" :src="rowIcon(row)" alt="" width="16" height="16" draggable="false" />
         <span class="name" :class="decorations.has(row.path) ? `git-${decorations.get(row.path)}` : undefined">{{
           row.name
         }}</span>
-        <span
-          v-if="decorations.has(row.path)"
-          class="git-letter"
-          :class="`git-${decorations.get(row.path)}`"
-          >{{ changeLetter(decorations.get(row.path) ?? 'modified') }}</span
-        >
       </div>
       <p v-if="rootError !== null" class="empty">{{ rootError }}</p>
       <p v-else-if="search !== null && rows.length === 0" class="empty">No file name contains “{{ search.query }}”.</p>
@@ -379,6 +381,7 @@ watch(
 }
 
 .row {
+  position: relative;
   display: flex;
   gap: 4px;
   align-items: center;
@@ -410,27 +413,37 @@ watch(
   color: var(--fg-dim);
 }
 
-.chevron,
-.kind {
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
+.chevron {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-}
-
-.chevron {
   width: 14px;
   color: var(--fg-faint);
 }
 
 .kind {
-  width: 18px;
-  color: var(--fg-faint);
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 2px;
 }
 
-.row.ignored .kind,
 .row.ignored .chevron {
   color: var(--fg-dim);
+}
+
+.row.ignored.file .kind {
+  opacity: 0.5;
 }
 
 .name {
@@ -438,14 +451,6 @@ watch(
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.git-letter {
-  flex: none;
-  width: 14px;
-  font-size: 10px;
-  font-weight: 700;
-  text-align: center;
 }
 
 .empty,

@@ -1,0 +1,7 @@
+The SVG icons in this folder come from IntelliJ Platform
+(https://github.com/JetBrains/intellij-community, platform/icons/src),
+Copyright 2000-2024 JetBrains s.r.o. and contributors,
+licensed under the Apache License 2.0 (see LICENSE in this folder).
+
+They are copied unchanged, except that the dark-theme variants are stored
+without their "_dark" suffix.
