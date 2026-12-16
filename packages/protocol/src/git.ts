@@ -74,12 +74,19 @@ export const GitUpstream = z.object({
 });
 export type GitUpstream = z.infer<typeof GitUpstream>;
 
+export const GitSubmodule = z.object({
+  path: RelativePath,
+  changes: z.array(GitChange),
+});
+export type GitSubmodule = z.infer<typeof GitSubmodule>;
+
 export const GitStatus = z.object({
   branch: z.string().min(1).nullable(),
   head: z.string().min(1).nullable(),
   changes: z.array(GitChange),
   staged: z.array(GitChange),
   conflicts: z.array(GitConflict),
+  submodules: z.array(GitSubmodule),
   operation: GitOperation.nullable(),
   upstream: GitUpstream.nullable(),
   remoteElsewhere: z.boolean(),
@@ -99,17 +106,44 @@ export type DiffSide = z.infer<typeof DiffSide>;
 
 export const MAX_DIFF_SIDE_BYTES = 2 * 1024 * 1024;
 
+export const CommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+export type CommitHash = z.infer<typeof CommitHash>;
+
+export const MAX_SUBMODULE_COMMITS = 50;
+
+export const SubmoduleCommit = z.object({
+  hash: CommitHash,
+  subject: z.string(),
+});
+export type SubmoduleCommit = z.infer<typeof SubmoduleCommit>;
+
+export const SubmoduleCommits = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('listed'),
+    added: z.array(SubmoduleCommit),
+    removed: z.array(SubmoduleCommit),
+    more: z.boolean(),
+  }),
+  z.object({ kind: z.literal('unavailable') }),
+]);
+export type SubmoduleCommits = z.infer<typeof SubmoduleCommits>;
+
+export const SubmoduleMove = z.object({
+  from: CommitHash.nullable(),
+  to: CommitHash.nullable(),
+  commits: SubmoduleCommits.nullable(),
+});
+export type SubmoduleMove = z.infer<typeof SubmoduleMove>;
+
 export const FileDiff = z.object({
   path: RelativePath,
   originalPath: RelativePath.nullable(),
   kind: GitChangeKind,
   original: DiffSide,
   modified: DiffSide,
+  submodule: SubmoduleMove.nullable(),
 });
 export type FileDiff = z.infer<typeof FileDiff>;
-
-export const CommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
-export type CommitHash = z.infer<typeof CommitHash>;
 
 export const DiffTarget = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), path: RelativePath, section: GitSection }),
@@ -125,6 +159,8 @@ export const DiffTarget = z.discriminatedUnion('kind', [
     change: GitChangeKind,
   }),
   z.object({ kind: z.literal('branch'), baseRef: z.string().min(1), mergeBase: CommitHash, head: CommitHash }),
+  z.object({ kind: z.literal('submoduleFile'), submodule: RelativePath, path: RelativePath }),
+  z.object({ kind: z.literal('submodule'), submodule: RelativePath }),
 ]);
 export type DiffTarget = z.infer<typeof DiffTarget>;
 

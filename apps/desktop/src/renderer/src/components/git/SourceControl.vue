@@ -64,8 +64,14 @@ const split = computed(() =>
 const operation = computed(() =>
   status.value === null ? null : operationRow(status.value, state.value.rebase.value),
 );
-type SectionId = GitSection | 'conflicts' | 'branch' | 'files';
-type RowArea = GitSection | 'branch' | 'files';
+type SubmoduleArea = `submodule:${RelativePath}`;
+type SectionId = GitSection | 'conflicts' | 'branch' | 'files' | SubmoduleArea;
+type RowArea = GitSection | 'branch' | 'files' | SubmoduleArea;
+
+const SUBMODULE_AREA = 'submodule:';
+
+const submoduleOf = (area: RowArea | SectionId): RelativePath | null =>
+  area.startsWith(SUBMODULE_AREA) ? area.slice(SUBMODULE_AREA.length) : null;
 
 const COMPARE_REFRESH_MS = 30_000;
 
@@ -116,13 +122,8 @@ watch(
 );
 
 const collapsedSections = ref<ReadonlySet<SectionId>>(new Set());
-const collapsedFolders = ref<Readonly<Record<SectionId, ReadonlySet<RelativePath>>>>({
-  conflicts: new Set(),
-  changes: new Set(),
-  staged: new Set(),
-  branch: new Set(),
-  files: new Set(),
-});
+const NO_FOLDERS: ReadonlySet<RelativePath> = new Set();
+const collapsedFolders = ref<Readonly<Partial<Record<SectionId, ReadonlySet<RelativePath>>>>>({});
 const showDetails = ref(false);
 const failure = computed(() => state.value.failure.value);
 const failureText = computed(() => {
@@ -169,6 +170,7 @@ const shortHead = computed(() => status.value?.head?.slice(0, 7) ?? '');
 interface SectionView {
   readonly id: SectionId;
   readonly title: string;
+  readonly submodule: RelativePath | null;
   readonly changes: readonly GitChange[];
   readonly rows: readonly ChangeRow[];
   readonly items: readonly RowView[];
@@ -188,6 +190,11 @@ const sections = computed<SectionView[]>(() => {
     { id: 'conflicts', title: 'Conflicts', changes: conflicts.map((entry) => entry.change) },
     { id: 'changes', title: 'Changes', changes: split.value?.changes ?? [] },
     { id: 'staged', title: 'Staged Changes', changes: split.value?.staged ?? [] },
+    ...(status.value?.submodules ?? []).map((submodule) => ({
+      id: `${SUBMODULE_AREA}${submodule.path}` as const,
+      title: 'Submodule',
+      changes: submodule.changes,
+    })),
   ];
   const views =
     scope.value.kind === 'commit'
@@ -207,12 +214,15 @@ const sections = computed<SectionView[]>(() => {
   return views
     .filter((entry) => entry.changes.length > 0 || entry.id === 'files')
     .map((entry) => {
+      const submodule = submoduleOf(entry.id);
+      const root = submodule === null ? '' : `${submodule}/`;
       const rows = panel.changesAsTree.value
-        ? treeRows(entry.changes, collapsedFolders.value[entry.id], rank)
-        : listRows(entry.changes, rank);
+        ? treeRows(entry.changes, collapsedFolders.value[entry.id] ?? NO_FOLDERS, rank, root)
+        : listRows(entry.changes, rank, root);
       const listed = entry.id === 'conflicts' ? conflicts : [];
       return {
         ...entry,
+        submodule,
         rows,
         conflicts: listed,
         items: rows.map((row) => {
@@ -244,6 +254,10 @@ const isOpened = (item: RowView): boolean => {
     return false;
   }
   const path = item.row.change.path;
+  const submodule = submoduleOf(item.area);
+  if (submodule !== null) {
+    return target.kind === 'submoduleFile' && target.submodule === submodule && target.path === path;
+  }
   switch (item.area) {
     case 'branch':
       return target.kind === 'branchFile' && target.path === path;
@@ -270,7 +284,7 @@ const toggleSection = (section: SectionId): void => {
 };
 
 const toggleFolder = (section: SectionId, path: RelativePath): void => {
-  const next = new Set(collapsedFolders.value[section]);
+  const next = new Set(collapsedFolders.value[section] ?? NO_FOLDERS);
   if (next.has(path)) {
     next.delete(path);
   } else {
@@ -284,6 +298,10 @@ const openTarget = (target: DiffTarget, keep: boolean): void => {
 };
 
 const diffTarget = (area: RowArea, change: GitChange | null): DiffTarget | null => {
+  const submodule = submoduleOf(area);
+  if (submodule !== null) {
+    return change === null ? { kind: 'submodule', submodule } : { kind: 'submoduleFile', submodule, path: change.path };
+  }
   switch (area) {
     case 'branch': {
       const ready = readyCompare.value;
@@ -302,8 +320,11 @@ const diffTarget = (area: RowArea, change: GitChange | null): DiffTarget | null 
         ? { kind: 'commit', commit: current.commit.hash, subject: current.commit.subject }
         : { kind: 'commitFile', commit: current.commit.hash, path: change.path, change: change.kind };
     }
-    default:
+    case 'changes':
+    case 'staged':
       return change === null ? { kind: 'section', section: area } : { kind: 'file', path: change.path, section: area };
+    default:
+      return null;
   }
 };
 
@@ -813,11 +834,20 @@ watch(
             <button
               type="button"
               class="section-title"
-              :title="view.id === 'branch' ? branchSectionTitle(view.changes.length) : undefined"
+              :title="
+                view.id === 'branch'
+                  ? branchSectionTitle(view.changes.length)
+                  : view.submodule !== null
+                    ? `Uncommitted changes inside the submodule ${view.submodule}`
+                    : undefined
+              "
               :aria-expanded="!collapsedSections.has(view.id)"
               @click="toggleSection(view.id)"
             >
               <span class="section-name">{{ view.title }}</span>
+              <span v-if="view.submodule !== null" class="section-path" :title="view.submodule">{{
+                view.submodule
+              }}</span>
               <span class="section-count">{{ view.changes.length }}</span>
               <AppIcon
                 :name="collapsedSections.has(view.id) ? 'chevronRight' : 'chevronDown'"
@@ -857,7 +887,10 @@ watch(
                 View all
               </button>
             </div>
-            <div v-else-if="view.id === 'branch' || view.id === 'files'" class="section-actions">
+            <div
+              v-else-if="view.id === 'branch' || view.id === 'files' || view.submodule !== null"
+              class="section-actions"
+            >
               <button
                 v-if="view.changes.length > 0"
                 type="button"
@@ -1506,6 +1539,16 @@ watch(
   text-transform: uppercase;
   white-space: nowrap;
   opacity: 0.7;
+}
+
+.section-path {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
 }
 
 .section-count {

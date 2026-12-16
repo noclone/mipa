@@ -146,10 +146,12 @@ export const METHOD_EXPOSURE: MethodExposure = {
   'files.list': read('List a folder of a project, relative to its root ("" for the root).'),
   'files.find': read('Find files of a project by a fuzzy query on their path.'),
   'files.watch': excluded(STREAM),
-  'git.status': read('Git status of a project: branch, upstream, operation in progress, changes, conflicts.'),
+  'git.status': read(
+    'Git status of a project: branch, upstream, operation in progress, changes, conflicts, and the changes inside its submodules.',
+  ),
   'git.watch': excluded(STREAM),
   'git.diff': read(
-    'Diff of a project for a target: a file or a whole section (changes or staged), a commit or one of its files, a branch against its base or one of its files.',
+    'Diff of a project for a target: a file or a whole section (changes or staged), a commit or one of its files, a branch against its base or one of its files, the changes inside a submodule or one of its files. A submodule whose commit changed is shown as its two commits, with the commits between them.',
   ),
   'git.stage': write('Stage paths of a project.'),
   'git.resolveConflict': write('Resolve a conflicted path of a project.'),

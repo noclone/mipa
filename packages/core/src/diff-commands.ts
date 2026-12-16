@@ -36,6 +36,10 @@ const sameTarget = (left: DiffTarget, right: DiffTarget): boolean => {
         right.mergeBase === left.mergeBase &&
         right.head === left.head
       );
+    case 'submoduleFile':
+      return right.kind === 'submoduleFile' && right.submodule === left.submodule && right.path === left.path;
+    case 'submodule':
+      return right.kind === 'submodule' && right.submodule === left.submodule;
   }
 };
 

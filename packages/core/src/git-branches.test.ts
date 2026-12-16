@@ -46,6 +46,7 @@ const cleanStatus = (current: string | null): GitStatus => ({
   changes: [],
   staged: [],
   conflicts: [],
+  submodules: [],
   operation: null,
   upstream: null,
   remoteElsewhere: false,

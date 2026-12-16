@@ -72,7 +72,10 @@ const diffLabel = (tab: Tab, target: DiffTarget, project: Project, context: TabL
     text: tab.name ?? automatic,
     automatic,
     detail:
-      target.kind === 'file' || target.kind === 'commitFile' || target.kind === 'branchFile'
+      target.kind === 'file' ||
+      target.kind === 'commitFile' ||
+      target.kind === 'branchFile' ||
+      target.kind === 'submoduleFile'
         ? absolutePath(project.rootPath, target.path)
         : null,
     change: changeOf(context.gitStatus, target)?.kind ?? null,

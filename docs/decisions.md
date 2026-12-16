@@ -133,6 +133,12 @@ Compare base, like Orca's:
 - "Change Base Ref…" (in the ⋯ menu, the scope menu and the error card) opens Orca's dialog: the current base and whether it is pinned or follows the primary branch, Use Primary to unpin, and a search (from 2 characters) over local and remote branches, newest first. The choice is saved with the project.
 - "Rebase onto origin/main" shows in the chevron menu when the branch is behind a remote base (with `↓N` as a warning) and the tracked files are clean, unless `rebase.autoStash` is set. Like Orca, it fetches the base branch into a temporary ref, replays the branch from its fork point (`git rebase --onto`), then removes the ref; conflicts leave the rebase in progress for Source Control. After it, as long as the upstream has not moved and the branch only diverged because of the rebase, Pull, Sync, Fast-forward, Push and Commit & Sync are left out so the old remote copy is not pulled back.
 
+Submodules, like JetBrains' repository groups, read-only for now:
+
+- In All changes and Uncommitted, every submodule whose checkout has modified or untracked files gets its own section after Staged Changes, named "Submodule" and its path (kept in its case), nested submodules included, each in its own section. The section lists the submodule's files changed since its `HEAD`, staged or not, and its untracked files, named from the submodule's folder; a row opens a `lib.txt (diff)` tab comparing the submodule's `HEAD` with the disk, View all a `Changes (lib)` tab. These sections have no Stage, Discard or commit yet; the submodule's row in the project's own sections keeps its actions.
+- The core finds those submodules from the `S` field of `git status --porcelain=v2` (modified content or untracked files), then reads each one in its own folder (`git status`, `git diff HEAD -M`, and the empty tree instead of `HEAD` before its first commit). Their files are part of the watched status, so a change inside a submodule shows within the 2-second check.
+- A submodule's own row (in Changes, Staged Changes, a commit or the branch) shows its commits like `git diff`: `Subproject commit <hash>` on each side, with `-dirty` when its checkout has changes. Above that diff, a summary names the move ("Submodule moved from 1a2b3c4 to 5d6e7f8 · 2 commits added") and lists the commits between them (`git log --left-right`, 50 at most), read from the submodule's checkout; when it is not checked out or does not have them, the summary says so.
+
 ### Layout model
 
 Mapped on tmux: a project is a tmux session, a tab is a window, a pane is a pane.

@@ -8,6 +8,7 @@ const file = (original: FileDiff['original'], modified: FileDiff['modified']): F
   kind: 'modified',
   original,
   modified,
+  submodule: null,
 });
 
 describe('wholeFileTint', () => {

@@ -87,6 +87,7 @@ export {
   GitRefKind,
   GitSection,
   GitStatus,
+  GitSubmodule,
   GitUpstream,
   isValidBranchName,
   LineCount,
@@ -99,6 +100,7 @@ export {
   MAX_HISTORY_REFS,
   MAX_REF_NAME_LENGTH,
   MAX_REMOTE_BRANCH_RESULTS,
+  MAX_SUBMODULE_COMMITS,
   MergeSides,
   RebaseContinueOutcome,
   RebaseContinueResult,
@@ -113,6 +115,9 @@ export {
   SequencerAction,
   SequencerOperation,
   SequencerOutcome,
+  SubmoduleCommit,
+  SubmoduleCommits,
+  SubmoduleMove,
   SwitchOutcome,
 } from './git';
 export {

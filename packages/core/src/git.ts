@@ -1,5 +1,5 @@
 import { type FSWatcher, watch as watchDirectory } from 'node:fs';
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { rm, stat, writeFile } from 'node:fs/promises';
 import path, { isAbsolute, relative, resolve } from 'node:path';
 import {
   type BranchCommits,
@@ -26,7 +26,6 @@ import {
   isValidBranchName,
   type LineTotals,
   type LocalBranch,
-  MAX_DIFF_SIDE_BYTES,
   MAX_HISTORY_REFS,
   type MergeSides,
   type ProjectId,
@@ -46,7 +45,7 @@ import {
 } from '@mipa/protocol';
 import { CommandError } from './errors';
 import { listLocalBranches, searchRemoteBranches, switchBranch } from './git-branches';
-import { nulSeparated, runGit, runGitBytes } from './git-command';
+import { nulSeparated, runGit } from './git-command';
 import { compareRange, defaultBaseRef, historyRange, rebaseOntoBase, searchBaseRefs, totalsSince } from './git-compare';
 import {
   directRevision,
@@ -62,16 +61,24 @@ import {
 } from './git-history';
 import { continueRebase, indexObservation, inspectRebase, type RebaseContext, rebaseIdentity } from './git-rebase';
 import { runRemoteAction, upstreamStatus } from './git-remote';
+import { blobSide, workingSide } from './git-sides';
 import {
   type ConflictRecord,
   conflictOf,
   countLines,
-  isBinary,
   parseNumstat,
   parsePorcelainStatus,
   statusOf,
   withCounts,
 } from './git-status';
+import {
+  type Gitlink,
+  GitlinkLookup,
+  gitlinkSide,
+  listSubmodules,
+  submoduleFileDiff,
+  submoduleMove,
+} from './git-submodules';
 import type { Workspace } from './workspace';
 
 export interface GitClient {
@@ -197,13 +204,6 @@ const STATUS_ARGS = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-
 
 const literal = (args: readonly string[]): string[] => ['--literal-pathspecs', ...args];
 
-const textSide = (bytes: Buffer): DiffSide => {
-  if (bytes.length > MAX_DIFF_SIDE_BYTES) {
-    return { kind: 'tooLarge' };
-  }
-  return isBinary(bytes) ? { kind: 'binary' } : { kind: 'text', text: bytes.toString('utf8') };
-};
-
 const failure = (action: string, stderr: string): CommandError =>
   new CommandError('conflict', stderr.trim() === '' ? `git could not ${action}` : stderr.trim());
 
@@ -231,14 +231,32 @@ export class GitManager implements GitService {
   }
 
   async diff(projectId: ProjectId, target: DiffTarget): Promise<FileDiff[]> {
+    if (target.kind === 'submodule' || target.kind === 'submoduleFile') {
+      const repository = await this.#requireRepository(projectId);
+      const submodule = repository.status.submodules.find((entry) => entry.path === target.submodule);
+      if (submodule === undefined) {
+        return [];
+      }
+      const picked =
+        target.kind === 'submoduleFile'
+          ? submodule.changes.filter((entry) => entry.path === target.path)
+          : submodule.changes;
+      const links = new GitlinkLookup(path.join(repository.root, submodule.path));
+      return withinBudget(
+        picked,
+        target.kind === 'submodule',
+        async (entry) => await submoduleFileDiff(repository.root, submodule, entry, links),
+      );
+    }
     if (target.kind === 'branch' || target.kind === 'branchFile') {
       const location = await this.#requireLocation(projectId);
       const files = await this.#changedFiles(location, target.head, target.mergeBase);
       const picked = target.kind === 'branchFile' ? files.filter((entry) => entry.path === target.path) : files;
+      const links = new GitlinkLookup(location.root);
       return withinBudget(
         picked,
         target.kind === 'branch',
-        async (entry) => await this.#commitFileDiff(location, target.head, target.mergeBase, entry),
+        async (entry) => await this.#commitFileDiff(location, target.head, target.mergeBase, entry, links),
       );
     }
     if (target.kind === 'commit' || target.kind === 'commitFile') {
@@ -246,19 +264,21 @@ export class GitManager implements GitService {
       const parent = await this.#firstParent(location, target.commit);
       const files = await this.#changedFiles(location, target.commit, parent);
       const picked = target.kind === 'commitFile' ? files.filter((entry) => entry.path === target.path) : files;
+      const links = new GitlinkLookup(location.root);
       return withinBudget(
         picked,
         target.kind === 'commit',
-        async (entry) => await this.#commitFileDiff(location, target.commit, parent, entry),
+        async (entry) => await this.#commitFileDiff(location, target.commit, parent, entry, links),
       );
     }
     const repository = await this.#requireRepository(projectId);
     const listed = target.section === 'staged' ? repository.status.staged : repository.status.changes;
     const changes = target.kind === 'file' ? listed.filter((entry) => entry.path === target.path) : listed;
+    const links = new GitlinkLookup(repository.root);
     return withinBudget(
       changes,
       target.kind === 'section',
-      async (entry) => await this.#fileDiff(repository, target.section, entry),
+      async (entry) => await this.#fileDiff(repository, target.section, entry, links),
     );
   }
 
@@ -902,11 +922,14 @@ export class GitManager implements GitService {
       ),
     );
     const staged = withCounts(parsed.staged, parseNumstat(stagedCounts.stdout));
-    const upstream = parsed.hasHead ? await upstreamStatus(root, parsed.branch) : null;
+    const [upstream, submodules] = await Promise.all([
+      parsed.hasHead ? upstreamStatus(root, parsed.branch) : null,
+      listSubmodules(root, parsed.dirtySubmodules),
+    ]);
     return {
       ...location,
       hasHead: parsed.hasHead,
-      status: statusOf({ ...parsed, changes, staged }, operation, upstream),
+      status: statusOf({ ...parsed, changes, staged }, operation, upstream, submodules),
     };
   }
 
@@ -1049,15 +1072,37 @@ export class GitManager implements GitService {
     commit: CommitHash,
     parent: CommitHash | null,
     entry: GitChange,
+    links: GitlinkLookup,
   ): Promise<FileDiff> {
     const originalPath = entry.originalPath ?? entry.path;
+    const fromLink =
+      parent === null || entry.kind === 'added' || entry.kind === 'copied'
+        ? null
+        : await links.at(parent, originalPath);
+    const toLink = entry.kind === 'deleted' ? null : await links.at(commit, entry.path);
     const original: DiffSide =
       parent === null || entry.kind === 'added' || entry.kind === 'copied'
         ? { kind: 'missing' }
-        : await blobSide(location.root, `${parent}:./${originalPath}`);
+        : fromLink !== null
+          ? gitlinkSide(fromLink)
+          : await blobSide(location.root, `${parent}:./${originalPath}`);
     const modified: DiffSide =
-      entry.kind === 'deleted' ? { kind: 'missing' } : await blobSide(location.root, `${commit}:./${entry.path}`);
-    return { path: entry.path, originalPath: entry.originalPath, kind: entry.kind, original, modified };
+      entry.kind === 'deleted'
+        ? { kind: 'missing' }
+        : toLink !== null
+          ? gitlinkSide(toLink)
+          : await blobSide(location.root, `${commit}:./${entry.path}`);
+    return {
+      path: entry.path,
+      originalPath: entry.originalPath,
+      kind: entry.kind,
+      original,
+      modified,
+      submodule:
+        fromLink === null && toLink === null
+          ? null
+          : await submoduleMove(path.join(location.root, entry.path), fromLink, toLink),
+    };
   }
 
   async #skipEmpty(location: Location, command: 'cherry-pick' | 'revert', continuing: boolean): Promise<boolean> {
@@ -1212,27 +1257,68 @@ export class GitManager implements GitService {
     }
   }
 
-  async #fileDiff(repository: Repository, section: GitSection, entry: GitChange): Promise<FileDiff> {
+  async #fileDiff(
+    repository: Repository,
+    section: GitSection,
+    entry: GitChange,
+    links: GitlinkLookup,
+  ): Promise<FileDiff> {
     const originalPath = entry.originalPath ?? entry.path;
     const missing: DiffSide = { kind: 'missing' };
+    let fromLink: Gitlink | null = null;
+    let toLink: Gitlink | null | undefined;
     let original: DiffSide;
     let modified: DiffSide;
     if (section === 'staged') {
+      if (!(entry.kind === 'added' || entry.kind === 'copied' || !repository.hasHead)) {
+        fromLink = await links.at('HEAD', originalPath);
+      }
+      toLink = entry.kind === 'deleted' ? undefined : ((await links.at('index', entry.path)) ?? undefined);
       original =
         entry.kind === 'added' || entry.kind === 'copied' || !repository.hasHead
           ? missing
-          : await blobSide(repository.root, `HEAD:./${originalPath}`);
-      modified = entry.kind === 'deleted' ? missing : await blobSide(repository.root, `:./${entry.path}`);
+          : fromLink !== null
+            ? gitlinkSide(fromLink)
+            : await blobSide(repository.root, `HEAD:./${originalPath}`);
+      modified =
+        entry.kind === 'deleted'
+          ? missing
+          : toLink !== undefined
+            ? gitlinkSide(toLink)
+            : await blobSide(repository.root, `:./${entry.path}`);
     } else {
+      const trackedAt = entry.kind === 'conflicted' ? 'HEAD' : 'index';
+      if (entry.kind !== 'untracked' && (entry.kind !== 'conflicted' || repository.hasHead)) {
+        fromLink = await links.at(trackedAt, entry.path);
+      }
+      toLink =
+        entry.kind === 'deleted' || entry.kind === 'untracked' ? undefined : await links.working(entry.path, trackedAt);
       original =
         entry.kind === 'untracked'
           ? missing
-          : entry.kind === 'conflicted'
-            ? await blobSide(repository.root, repository.hasHead ? `HEAD:./${entry.path}` : '')
-            : await blobSide(repository.root, `:./${entry.path}`);
-      modified = entry.kind === 'deleted' ? missing : await workingSide(repository.root, entry.path);
+          : fromLink !== null
+            ? gitlinkSide(fromLink)
+            : entry.kind === 'conflicted'
+              ? await blobSide(repository.root, repository.hasHead ? `HEAD:./${entry.path}` : '')
+              : await blobSide(repository.root, `:./${entry.path}`);
+      modified =
+        entry.kind === 'deleted'
+          ? missing
+          : toLink !== undefined
+            ? gitlinkSide(toLink)
+            : await workingSide(repository.root, entry.path);
     }
-    return { path: entry.path, originalPath: entry.originalPath, kind: entry.kind, original, modified };
+    return {
+      path: entry.path,
+      originalPath: entry.originalPath,
+      kind: entry.kind,
+      original,
+      modified,
+      submodule:
+        fromLink === null && toLink === undefined
+          ? null
+          : await submoduleMove(path.join(repository.root, entry.path), fromLink, toLink ?? null),
+    };
   }
 
   #changed(projectId: ProjectId): void {
@@ -1427,28 +1513,4 @@ const referencesKey = async (root: string): Promise<string> => {
     runGit(root, ['for-each-ref', '--format=%(objectname) %(refname)']),
   ]);
   return `${head.stdout}${revision.stdout}${refs.stdout}`;
-};
-
-const blobSide = async (root: string, revision: string): Promise<DiffSide> => {
-  if (revision === '') {
-    return { kind: 'missing' };
-  }
-  const result = await runGitBytes(root, ['cat-file', 'blob', revision]);
-  return result.code === 0 ? textSide(result.stdout) : { kind: 'missing' };
-};
-
-const workingSide = async (root: string, file: RelativePath): Promise<DiffSide> => {
-  const absolute = path.join(root, file);
-  try {
-    const info = await stat(absolute);
-    if (!info.isFile()) {
-      return { kind: 'missing' };
-    }
-    if (info.size > MAX_DIFF_SIDE_BYTES) {
-      return { kind: 'tooLarge' };
-    }
-    return textSide(await readFile(absolute));
-  } catch {
-    return { kind: 'missing' };
-  }
 };

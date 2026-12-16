@@ -3305,6 +3305,133 @@ try {
     await waitFor('the terminal uses the chosen font first', `${family}.startsWith('"Liberation Mono"')`, 5000);
     check('the symbols still follow the chosen font', (await evaluate(family)).includes('Symbols Nerd Font Mono'));
     await shot('tf3-chosen-font-icons');
+  } else if (phase === 'submodules') {
+    const run = (command, cwd = projectDir) => execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const identity = 'git config user.name Ada && git config user.email ada@example.com';
+    const local = '-c protocol.file.allow=always';
+    const innerDir = path.join(otherDir, 'inner');
+    const libDir = path.join(otherDir, 'lib');
+    for (const dir of [innerDir, libDir]) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    run(`git init -q -b main && ${identity}`, innerDir);
+    fs.writeFileSync(path.join(innerDir, 'inner.txt'), 'inner\n');
+    run('git add -A && git commit -q -m "Inner"', innerDir);
+    run(`git init -q -b main && ${identity}`, libDir);
+    fs.writeFileSync(path.join(libDir, 'lib.txt'), 'one\ntwo\n');
+    run(`git ${local} submodule add -q ${innerDir} inner && git add -A && git commit -q -m "Lib"`, libDir);
+    run(`git init -q -b main && ${identity}`);
+    fs.writeFileSync(path.join(projectDir, 'README.md'), '# App\n');
+    run(`git ${local} submodule add -q ${libDir} lib && git ${local} submodule update -q --init --recursive`);
+    run('git add -A && git commit -q -m "Add lib"');
+    const checkout = path.join(projectDir, 'lib');
+    run(identity, checkout);
+    fs.writeFileSync(path.join(checkout, 'lib.txt'), 'one\nTWO\n');
+    run('git commit -q -am "Change lib"', checkout);
+    fs.writeFileSync(path.join(checkout, 'lib.txt'), 'one\nTWO\nthree\n');
+    fs.writeFileSync(path.join(checkout, 'notes.md'), 'notes\n');
+    fs.writeFileSync(path.join(checkout, 'inner', 'inner.txt'), 'inner\nmore\n');
+
+    const label = `(title) => [...(title?.children ?? [])].map((c) => c.textContent.trim()).filter((t) => t !== '').join(' ')`;
+    const sectionNames = () =>
+      evaluate(`[...document.querySelectorAll('.source-control .sections .section .section-title')].map(${label})`);
+    const sectionOf = (wanted) =>
+      `[...document.querySelectorAll('.source-control .sections .section')].find((x) => (${label})(x.querySelector('.section-title')).startsWith(${JSON.stringify(wanted)}))`;
+    const clickRow = async (section, name) => {
+      const r = await evaluate(
+        `(() => { const s = ${sectionOf(section)}; const row = [...(s?.querySelectorAll('.row') ?? [])].find((x) => x.querySelector('.file-name')?.innerText.trim() === ${JSON.stringify(name)}); const b = row?.getBoundingClientRect(); return b ? { x: b.x + 60, y: b.y + b.height / 2 } : null; })()`,
+      );
+      if (r === null) throw new Error(`no row ${name} in ${section}`);
+      await click(r.x, r.y);
+    };
+    const activeTarget = async () => {
+      const current = await project();
+      return panesOf(activeTabOf(current).root)[0]?.content.target ?? null;
+    };
+
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    await alt('g', 'KeyG');
+    await waitFor('the submodule sections are listed', `${sectionOf('Submodule lib/inner ')} !== undefined`, 15000);
+    await chord({ key: 'Escape', code: 'Escape' });
+    check(
+      'a section per changed submodule, nested ones included',
+      JSON.stringify(await sectionNames()) === '["Changes 1","Submodule lib 3","Submodule lib/inner 1"]',
+      JSON.stringify(await sectionNames()),
+    );
+    const submoduleRows = await evaluate(`${sectionOf('Submodule lib ')}.textContent.replace(/\\s+/g, ' ').trim()`);
+    check(
+      'the submodule files are named from the submodule',
+      /inner.*M.*lib\.txt.*M.*notes\.md.*U/.test(submoduleRows),
+      submoduleRows,
+    );
+    check(
+      'a submodule section offers no stage or discard',
+      await evaluate(
+        `${sectionOf('Submodule lib ')}.querySelectorAll('[title="Stage"], [title="Discard changes"]').length === 0`,
+      ),
+    );
+    await shot('sm1-source-control');
+
+    await clickRow('Submodule lib ', 'lib.txt');
+    await waitFor(
+      'the submodule file diff opens',
+      `document.querySelector('.diff-view .file-header .path')?.innerText.includes('lib/lib.txt (diff)')`,
+      10000,
+    );
+    await waitFor('its sides are shown', `document.querySelector('.diff-view .monaco-diff-editor') !== null`, 15000);
+    const opened = await activeTarget();
+    check(
+      'the tab shows the submodule file',
+      opened?.kind === 'submoduleFile' && opened.submodule === 'lib' && opened.path === 'lib/lib.txt',
+      JSON.stringify(opened),
+    );
+    await sleep(800);
+    await shot('sm2-submodule-file-diff');
+
+    await clickRow('Changes ', 'lib');
+    await waitFor(
+      'the moved submodule shows its commits',
+      `document.querySelector('.diff-view .submodule .title')?.innerText.startsWith('Submodule moved from')`,
+      10000,
+    );
+    const commits = await evaluate(
+      `[...document.querySelectorAll('.diff-view .submodule .commit')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())`,
+    );
+    check(
+      'the commit between them is listed',
+      commits.length === 1 && commits[0].endsWith('Change lib'),
+      JSON.stringify(commits),
+    );
+    await sleep(800);
+    await shot('sm3-pointer-diff');
+
+    const viewAll = await evaluate(
+      `(() => { const s = ${sectionOf('Submodule lib ')}; const b = s?.querySelector('.view-all')?.getBoundingClientRect(); return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; })()`,
+    );
+    if (viewAll === null) throw new Error('no View all in the submodule section');
+    await click(viewAll.x, viewAll.y);
+    await waitFor(
+      'View all lists the submodule files',
+      `document.querySelectorAll('.diff-view .block').length === 3`,
+      10000,
+    );
+    const blocks = await evaluate(
+      `[...document.querySelectorAll('.diff-view .block-path')].map((e) => e.innerText.trim())`,
+    );
+    check(
+      'the files keep their project paths',
+      JSON.stringify(blocks) === '["lib/inner","lib/lib.txt","lib/notes.md"]',
+      JSON.stringify(blocks),
+    );
+    await sleep(1200);
+    await shot('sm4-submodule-view-all');
+
+    await evaluate(`document.querySelector('.source-control [aria-label="View as tree"]')?.click()`);
+    await sleep(600);
+    await shot('sm5-tree');
   } else if (phase === 'links') {
     const URL_TEXT = 'http://127.0.0.1:8000/docs';
     const { projectId } = await core.call('project.add', { rootPath: projectDir });

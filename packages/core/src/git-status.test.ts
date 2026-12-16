@@ -88,7 +88,32 @@ describe('parsePorcelainStatus', () => {
 
   it('reports a detached head and a repository without commits', () => {
     const parsed = parsePorcelainStatus(record('# branch.oid (initial)', '# branch.head (detached)'), '');
-    expect(parsed).toEqual({ branch: null, head: null, hasHead: false, changes: [], staged: [], conflicts: [] });
+    expect(parsed).toEqual({
+      branch: null,
+      head: null,
+      hasHead: false,
+      changes: [],
+      staged: [],
+      conflicts: [],
+      dirtySubmodules: [],
+    });
+  });
+});
+
+describe('parsePorcelainStatus submodules', () => {
+  it('lists the submodules whose checkout has modified or untracked files, not those whose commit only moved', () => {
+    const parsed = parsePorcelainStatus(
+      record(
+        '1 .M S.M. 160000 160000 160000 aaa aaa lib/dirty',
+        '1 .M S..U 160000 160000 160000 aaa aaa lib/untracked',
+        '1 .M SC.. 160000 160000 160000 aaa bbb lib/moved',
+        '1 M. N... 100644 100644 100644 aaa bbb lib/file.ts',
+        '1 .M S.M. 160000 160000 160000 aaa aaa outside/dirty',
+      ),
+      'lib/',
+    );
+    expect(parsed.dirtySubmodules).toEqual(['dirty', 'untracked']);
+    expect(parsed.changes.map((entry) => entry.path)).toEqual(['dirty', 'untracked', 'moved']);
   });
 });
 

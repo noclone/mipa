@@ -186,6 +186,7 @@ describe('tabLabel', () => {
       changes: [{ path: 'docs/README.md', originalPath: null, kind: 'modified' as const, additions: 1, deletions: 1 }],
       staged: [],
       conflicts: [],
+      submodules: [],
       operation: null,
       upstream: null,
       remoteElsewhere: false,

@@ -42,6 +42,15 @@ describe('treeRows', () => {
     ]);
   });
 
+  it('shows the changes of a submodule from its own folder, keeping their full paths', () => {
+    const rows = treeRows([change('lib/src/a.ts'), change('lib/b.ts')], new Set(['lib/src']), undefined, 'lib/');
+    expect(rows.map(describeRow)).toEqual(['> src (1)', 'b.ts']);
+    expect(rows.map((row) => (row.kind === 'folder' ? row.path : row.change.path))).toEqual(['lib/src', 'lib/b.ts']);
+    expect(
+      listRows([change('lib/src/a.ts')], undefined, 'lib/').map((row) => row.kind === 'file' && row.directory),
+    ).toEqual(['src']);
+  });
+
   it('hides what a collapsed folder holds', () => {
     expect(treeRows(CHANGES, new Set(['src'])).map(describeRow)).toEqual([
       'v docs (1)',
@@ -60,6 +69,7 @@ describe('explorerDecorations', () => {
       changes: CHANGES,
       staged: [change('src/main.ts'), change('src/util.ts', 'added')],
       conflicts: [],
+      submodules: [],
       operation: null,
       remoteElsewhere: false,
       upstream: null,
@@ -89,6 +99,8 @@ describe('lineTotals, diffTitle and changeOf', () => {
     expect(diffTitle({ kind: 'file', path: 'src/main.ts', section: 'staged' })).toBe('main.ts (staged diff)');
     expect(diffTitle({ kind: 'file', path: 'README.md', section: 'changes' })).toBe('README.md (diff)');
     expect(diffTitle({ kind: 'section', section: 'changes' })).toBe('Changes');
+    expect(diffTitle({ kind: 'submoduleFile', submodule: 'lib', path: 'lib/src/a.ts' })).toBe('a.ts (diff)');
+    expect(diffTitle({ kind: 'submodule', submodule: 'lib' })).toBe('Changes (lib)');
   });
 
   it('finds the change a file diff shows', () => {
@@ -98,12 +110,16 @@ describe('lineTotals, diffTitle and changeOf', () => {
       changes: CHANGES,
       staged: [],
       conflicts: [],
+      submodules: [],
       operation: null,
       remoteElsewhere: false,
       upstream: null,
     };
     expect(changeOf(status, { kind: 'file', path: 'README.md', section: 'changes' })?.kind).toBe('modified');
     expect(changeOf(status, { kind: 'file', path: 'README.md', section: 'staged' })).toBeNull();
+    const withSubmodule = { ...status, submodules: [{ path: 'lib', changes: [change('lib/a.ts', 'added')] }] };
+    expect(changeOf(withSubmodule, { kind: 'submoduleFile', submodule: 'lib', path: 'lib/a.ts' })?.kind).toBe('added');
+    expect(changeOf(withSubmodule, { kind: 'submoduleFile', submodule: 'lib', path: 'lib/b.ts' })).toBeNull();
   });
 });
 

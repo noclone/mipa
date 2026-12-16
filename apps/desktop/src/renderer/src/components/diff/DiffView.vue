@@ -11,6 +11,7 @@ import { shortHash } from '../../git/graph-actions';
 import { useUi } from '../../ui/ui-state';
 import AppIcon from '../AppIcon.vue';
 import type MonacoDiffComponent from './MonacoDiff.vue';
+import SubmoduleCommits from './SubmoduleCommits.vue';
 
 const MonacoDiff = defineAsyncComponent(() => import('./MonacoDiff.vue'));
 
@@ -38,9 +39,15 @@ const project = computed(() => {
 const projectId = computed<ProjectId | null>(() => project.value?.id ?? null);
 const targetKey = computed(() => JSON.stringify(props.target));
 const files = computed(() => (load.value.kind === 'ready' ? sortChanges(load.value.files) : []));
-const singleFile = computed(
-  () => props.target.kind === 'file' || props.target.kind === 'commitFile' || props.target.kind === 'branchFile',
+const singlePath = computed((): RelativePath | null =>
+  props.target.kind === 'file' ||
+  props.target.kind === 'commitFile' ||
+  props.target.kind === 'branchFile' ||
+  props.target.kind === 'submoduleFile'
+    ? props.target.path
+    : null,
 );
+const singleFile = computed(() => singlePath.value !== null);
 const file = computed(() => (singleFile.value ? (files.value[0] ?? null) : null));
 const fileContent = computed(() => (file.value === null ? null : diffContent(file.value)));
 const fileLabel = computed(() => {
@@ -51,6 +58,8 @@ const fileLabel = computed(() => {
       return 'branch diff';
     case 'file':
       return props.target.section === 'staged' ? 'staged diff' : 'diff';
+    case 'submoduleFile':
+      return 'diff';
     default:
       return null;
   }
@@ -60,10 +69,7 @@ const countLabel = computed(() => {
   return props.target.kind === 'commit' ? `${count} in ${shortHash(props.target.commit)}` : count;
 });
 const filePath = computed(() =>
-  (props.target.kind === 'file' || props.target.kind === 'commitFile' || props.target.kind === 'branchFile') &&
-  project.value !== null
-    ? absolutePath(project.value.rootPath, props.target.path)
-    : null,
+  singlePath.value !== null && project.value !== null ? absolutePath(project.value.rootPath, singlePath.value) : null,
 );
 const allCollapsed = computed(
   () => files.value.length > 0 && files.value.every((entry) => collapsed.value.has(entry.path)),
@@ -113,12 +119,16 @@ const listedChanges = computed((): readonly GitChange[] => {
   if (props.target.kind === 'commit' || props.target.kind === 'branch') {
     return load.value.kind === 'ready' ? (load.value.changes ?? []) : [];
   }
-  if (props.target.kind !== 'section') {
+  if (props.target.kind !== 'section' && props.target.kind !== 'submodule') {
     return [];
   }
   const status = git.current.value?.load.value;
   if (status?.kind !== 'ready' || status.status === null) {
     return [];
+  }
+  if (props.target.kind === 'submodule') {
+    const submodule = props.target.submodule;
+    return status.status.submodules.find((entry) => entry.path === submodule)?.changes ?? [];
   }
   return props.target.section === 'staged' ? status.status.staged : status.status.changes;
 });
@@ -172,7 +182,7 @@ watch([() => props.active, ui.focusRequest, () => load.value.kind], () => void n
 
 <template>
   <div ref="view" class="diff-view" tabindex="-1">
-    <template v-if="target.kind === 'file' || target.kind === 'commitFile' || target.kind === 'branchFile'">
+    <template v-if="singleFile">
       <header class="file-header">
         <span class="path" :title="filePath ?? undefined">{{ filePath }} ({{ fileLabel }})</span>
         <div class="tools">
@@ -181,7 +191,7 @@ watch([() => props.active, ui.focusRequest, () => load.value.kind], () => void n
             class="icon-button"
             title="Open file"
             aria-label="Open file"
-            @click="openFile(target.path)"
+            @click="singlePath !== null && openFile(singlePath)"
           >
             <AppIcon name="fileText" :size="14" />
           </button>
@@ -221,6 +231,7 @@ watch([() => props.active, ui.focusRequest, () => load.value.kind], () => void n
       <p v-if="load.kind === 'failed'" class="notice">{{ load.message }}</p>
       <p v-else-if="load.kind === 'ready' && file === null" class="notice">No changes.</p>
       <template v-else-if="file !== null && fileContent !== null">
+        <SubmoduleCommits v-if="file.submodule !== null" :move="file.submodule" />
         <p v-if="fileContent.kind === 'notice'" class="notice">{{ fileContent.message }}</p>
         <MonacoDiff
           v-else
@@ -281,6 +292,7 @@ watch([() => props.active, ui.focusRequest, () => load.value.kind], () => void n
             </button>
           </header>
           <template v-if="!collapsed.has(entry.path)">
+            <SubmoduleCommits v-if="entry.submodule !== null" :move="entry.submodule" />
             <p v-if="content.kind === 'notice'" class="notice block-notice">{{ content.message }}</p>
             <MonacoDiff
               v-else

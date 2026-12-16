@@ -131,6 +131,127 @@ describe('GitManager.diff', () => {
   });
 });
 
+interface Submodules {
+  readonly app: string;
+  readonly added: string;
+  readonly moved: string;
+}
+
+const withSubmodules = async (): Promise<Submodules> => {
+  const inner = path.join(directory, 'inner');
+  const lib = path.join(directory, 'lib');
+  const app = path.join(directory, 'app');
+  const local = ['-c', 'protocol.file.allow=always'];
+  await write('inner/i.txt', 'i\n');
+  await git(inner, 'init', '-q', '-b', 'main');
+  await git(inner, 'add', '-A');
+  await git(inner, 'commit', '-q', '-m', 'Inner');
+  await write('lib/l.txt', 'one\n');
+  await git(lib, 'init', '-q', '-b', 'main');
+  await git(lib, ...local, 'submodule', 'add', '-q', inner, 'inner');
+  await git(lib, 'add', '-A');
+  await git(lib, 'commit', '-q', '-m', 'Lib');
+  await write('app/README.md', '# App\n');
+  await git(app, 'init', '-q', '-b', 'main');
+  await git(app, ...local, 'submodule', 'add', '-q', lib, 'lib');
+  await git(app, ...local, 'submodule', 'update', '-q', '--init', '--recursive');
+  await git(app, 'add', '-A');
+  await git(app, 'commit', '-q', '-m', 'Add lib');
+  const added = (await git(path.join(app, 'lib'), 'rev-parse', 'HEAD')).trim();
+  await writeFile(path.join(app, 'lib/l.txt'), 'two\n');
+  await git(path.join(app, 'lib'), 'commit', '-q', '-am', 'Lib change');
+  const moved = (await git(path.join(app, 'lib'), 'rev-parse', 'HEAD')).trim();
+  await writeFile(path.join(app, 'lib/l.txt'), 'three\n');
+  await writeFile(path.join(app, 'lib/new.txt'), 'a\nb\n');
+  await writeFile(path.join(app, 'lib/inner/i.txt'), 'j\n');
+  return { app, added, moved };
+};
+
+describe('GitManager submodules', () => {
+  it('lists the changes inside every submodule, nested ones included', async () => {
+    const { app } = await withSubmodules();
+    const projectId = await addProject(app);
+    const status = await manager.status(projectId);
+    expect(summary(status?.changes ?? [])).toEqual(['modified lib +1 -1']);
+    expect(status?.submodules.map((submodule) => [submodule.path, summary(submodule.changes)])).toEqual([
+      ['lib', ['modified lib/inner +0 -0', 'modified lib/l.txt +1 -1', 'untracked lib/new.txt +2 -0']],
+      ['lib/inner', ['modified lib/inner/i.txt +1 -1']],
+    ]);
+  });
+
+  it('compares a file of a submodule with its commit, and a submodule file that left the list with nothing', async () => {
+    const { app } = await withSubmodules();
+    const projectId = await addProject(app);
+    const [file] = await manager.diff(projectId, { kind: 'submoduleFile', submodule: 'lib', path: 'lib/l.txt' });
+    expect([file?.path, file?.original, file?.modified, file?.submodule]).toEqual([
+      'lib/l.txt',
+      { kind: 'text', text: 'two\n' },
+      { kind: 'text', text: 'three\n' },
+      null,
+    ]);
+    const nested = await manager.diff(projectId, { kind: 'submodule', submodule: 'lib/inner' });
+    expect(nested.map((entry) => [entry.path, entry.original, entry.modified])).toEqual([
+      ['lib/inner/i.txt', { kind: 'text', text: 'i\n' }, { kind: 'text', text: 'j\n' }],
+    ]);
+    const all = await manager.diff(projectId, { kind: 'submodule', submodule: 'lib' });
+    expect(all.map((entry) => entry.path)).toEqual(['lib/inner', 'lib/l.txt', 'lib/new.txt']);
+    expect(all[0]?.modified).toMatchObject({ kind: 'text', text: expect.stringMatching(/-dirty\n$/) });
+    expect(await manager.diff(projectId, { kind: 'submodule', submodule: 'gone' })).toEqual([]);
+  });
+
+  it('shows a moved submodule as its commits, with the commits between them', async () => {
+    const { app, added, moved } = await withSubmodules();
+    const projectId = await addProject(app);
+    const [pointer] = await manager.diff(projectId, { kind: 'file', path: 'lib', section: 'changes' });
+    expect([pointer?.original, pointer?.modified]).toEqual([
+      { kind: 'text', text: `Subproject commit ${added}\n` },
+      { kind: 'text', text: `Subproject commit ${moved}-dirty\n` },
+    ]);
+    expect(pointer?.submodule).toEqual({
+      from: added,
+      to: moved,
+      commits: { kind: 'listed', added: [{ hash: moved, subject: 'Lib change' }], removed: [], more: false },
+    });
+    await git(app, 'add', 'lib');
+    const [staged] = await manager.diff(projectId, { kind: 'file', path: 'lib', section: 'staged' });
+    expect(staged?.modified).toEqual({ kind: 'text', text: `Subproject commit ${moved}\n` });
+    await git(app, 'commit', '-q', '-m', 'Bump lib');
+    const bump = (await git(app, 'rev-parse', 'HEAD')).trim();
+    const [committed] = await manager.diff(projectId, {
+      kind: 'commitFile',
+      commit: bump,
+      path: 'lib',
+      change: 'modified',
+    });
+    expect(committed?.submodule?.commits).toEqual({
+      kind: 'listed',
+      added: [{ hash: moved, subject: 'Lib change' }],
+      removed: [],
+      more: false,
+    });
+  });
+
+  it('cannot list the commits of a submodule that is not checked out', async () => {
+    const { app, added } = await withSubmodules();
+    const clone = path.join(directory, 'clone');
+    await git(directory, 'clone', '-q', app, clone);
+    await git(path.join(app, 'lib'), 'checkout', '-q', '--', '.');
+    await git(app, 'add', 'lib');
+    await git(app, 'commit', '-q', '-m', 'Bump lib');
+    const bump = (await git(app, 'rev-parse', 'HEAD')).trim();
+    await git(clone, 'fetch', '-q', 'origin', 'main');
+    const projectId = await addProject(clone);
+    const [committed] = await manager.diff(projectId, {
+      kind: 'commitFile',
+      commit: bump,
+      path: 'lib',
+      change: 'modified',
+    });
+    expect(committed?.original).toEqual({ kind: 'text', text: `Subproject commit ${added}\n` });
+    expect(committed?.submodule?.commits).toEqual({ kind: 'unavailable' });
+  });
+});
+
 describe('GitManager changes', () => {
   it('stages, unstages and commits', async () => {
     await demoChanges();

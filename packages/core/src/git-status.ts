@@ -5,6 +5,7 @@ import type {
   GitConflict,
   GitOperation,
   GitStatus,
+  GitSubmodule,
   GitUpstream,
   RelativePath,
 } from '@mipa/protocol';
@@ -21,6 +22,7 @@ export interface ParsedStatus {
   readonly changes: GitChange[];
   readonly staged: GitChange[];
   readonly conflicts: GitConflict[];
+  readonly dirtySubmodules: RelativePath[];
 }
 
 const CONFLICT_BY_CODE: Record<string, ConflictKind> = {
@@ -91,6 +93,9 @@ const fieldsAfter = (record: string, count: number): { fields: string[]; rest: s
   return { fields, rest: record.slice(position) };
 };
 
+const isDirtySubmodule = (field: string): boolean =>
+  field.length === 4 && field[0] === 'S' && (field[2] === 'M' || field[3] === 'U');
+
 export const parsePorcelainStatus = (output: string, prefix: string): ParsedStatus => {
   const records = output.split('\0');
   let branch: string | null = null;
@@ -99,6 +104,7 @@ export const parsePorcelainStatus = (output: string, prefix: string): ParsedStat
   const changes: GitChange[] = [];
   const staged: GitChange[] = [];
   const conflicts: GitConflict[] = [];
+  const dirtySubmodules: RelativePath[] = [];
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index] ?? '';
     if (record.startsWith('# branch.head ')) {
@@ -119,6 +125,9 @@ export const parsePorcelainStatus = (output: string, prefix: string): ParsedStat
       }
       if (path === null) {
         continue;
+      }
+      if (isDirtySubmodule(fields[2] ?? '')) {
+        dirtySubmodules.push(path);
       }
       const original = originalRepositoryPath === null ? null : projectPath(originalRepositoryPath, prefix);
       const stagedKind = KIND_BY_LETTER[xy[0] ?? '.'];
@@ -146,7 +155,7 @@ export const parsePorcelainStatus = (output: string, prefix: string): ParsedStat
       }
     }
   }
-  return { branch, head, hasHead, changes, staged, conflicts };
+  return { branch, head, hasHead, changes, staged, conflicts, dirtySubmodules };
 };
 
 const count = (value: string | undefined): number | null =>
@@ -195,12 +204,14 @@ export const statusOf = (
   parsed: ParsedStatus,
   operation: GitOperation | null,
   upstream: GitUpstream | null,
+  submodules: GitSubmodule[],
 ): GitStatus => ({
   branch: parsed.branch,
   head: parsed.head,
   changes: parsed.changes,
   staged: parsed.staged,
   conflicts: parsed.conflicts,
+  submodules,
   operation,
   upstream,
   remoteElsewhere: false,

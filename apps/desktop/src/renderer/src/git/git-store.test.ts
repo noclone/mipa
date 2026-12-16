@@ -39,6 +39,7 @@ const statusWith = (paths: readonly string[]): GitStatus => ({
   changes: paths.map((path) => ({ path, originalPath: null, kind: 'modified', additions: 1, deletions: 0 })),
   staged: [],
   conflicts: [],
+  submodules: [],
   operation: null,
   upstream: null,
   remoteElsewhere: false,

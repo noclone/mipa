@@ -36,6 +36,7 @@ const status = (overrides: Partial<GitStatus>): GitStatus => ({
   changes: [],
   staged: [],
   conflicts: [],
+  submodules: [],
   operation: null,
   remoteElsewhere: false,
   upstream: null,

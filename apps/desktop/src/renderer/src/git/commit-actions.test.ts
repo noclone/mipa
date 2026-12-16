@@ -33,6 +33,7 @@ const input = (status: Partial<GitStatus>, overrides: Partial<CommitActionInput>
     changes: [],
     staged: [],
     conflicts: [],
+    submodules: [],
     operation: null,
     remoteElsewhere: false,
     upstream: upstream(0, 0),

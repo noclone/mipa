@@ -20,6 +20,7 @@ const status = (overrides: Partial<GitStatus> = {}, index: string | null = 'i1')
   changes: [],
   staged: [],
   conflicts: [],
+  submodules: [],
   operation: { kind: 'rebase', identity: 'rebase-merge:1:2', index },
   upstream: null,
   remoteElsewhere: false,

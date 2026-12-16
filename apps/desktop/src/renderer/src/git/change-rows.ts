@@ -48,13 +48,13 @@ const NO_RANK: ChangeRank = () => 0;
 const orderChanges = (changes: readonly GitChange[], rank: ChangeRank): GitChange[] =>
   [...changes].sort((left, right) => rank(left) - rank(right) || compareText(left.path, right.path));
 
-export const listRows = (changes: readonly GitChange[], rank: ChangeRank = NO_RANK): ChangeRow[] =>
+export const listRows = (changes: readonly GitChange[], rank: ChangeRank = NO_RANK, root = ''): ChangeRow[] =>
   orderChanges(changes, rank).map((change) => ({
     kind: 'file',
     key: change.path,
     change,
     name: baseName(change.path),
-    directory: directoryOf(change.path),
+    directory: directoryOf(change.path.slice(root.length)),
     depth: 0,
   }));
 
@@ -72,11 +72,12 @@ export const treeRows = (
   changes: readonly GitChange[],
   collapsed: ReadonlySet<RelativePath>,
   rank: ChangeRank = NO_RANK,
+  root = '',
 ): ChangeRow[] => {
-  const root = emptyFolder();
+  const top = emptyFolder();
   for (const change of changes) {
-    const segments = change.path.split('/');
-    let folder = root;
+    const segments = change.path.slice(root.length).split('/');
+    let folder = top;
     for (const segment of segments.slice(0, -1)) {
       let child = folder.folders.get(segment);
       if (child === undefined) {
@@ -91,11 +92,11 @@ export const treeRows = (
   const walk = (folder: Folder, prefix: string, depth: number): void => {
     for (const name of [...folder.folders.keys()].sort(compareText)) {
       const child = folder.folders.get(name) ?? emptyFolder();
-      const path = prefix === '' ? name : `${prefix}/${name}`;
+      const path = `${prefix}${name}`;
       const expanded = !collapsed.has(path);
       rows.push({ kind: 'folder', key: `${path}/`, path, name, count: countFiles(child), expanded, depth });
       if (expanded) {
-        walk(child, path, depth + 1);
+        walk(child, `${path}/`, depth + 1);
       }
     }
     for (const change of orderChanges(folder.files, rank)) {
@@ -104,12 +105,12 @@ export const treeRows = (
         key: change.path,
         change,
         name: baseName(change.path),
-        directory: directoryOf(change.path),
+        directory: directoryOf(change.path.slice(root.length)),
         depth,
       });
     }
   };
-  walk(root, '', 0);
+  walk(top, root, 0);
   return rows;
 };
 
@@ -176,11 +177,22 @@ export const diffTitle = (target: DiffTarget): string => {
       return `${baseName(target.path)} (branch diff)`;
     case 'branch':
       return `Branch Changes (${target.baseRef})`;
+    case 'submoduleFile':
+      return `${baseName(target.path)} (diff)`;
+    case 'submodule':
+      return `Changes (${target.submodule})`;
   }
 };
 
 export const changeOf = (status: GitStatus | null, target: DiffTarget): GitChange | null => {
-  if (status === null || target.kind !== 'file') {
+  if (status === null) {
+    return null;
+  }
+  if (target.kind === 'submoduleFile') {
+    const submodule = status.submodules.find((entry) => entry.path === target.submodule);
+    return submodule?.changes.find((change) => change.path === target.path) ?? null;
+  }
+  if (target.kind !== 'file') {
     return null;
   }
   const listed = target.section === 'staged' ? status.staged : status.changes;

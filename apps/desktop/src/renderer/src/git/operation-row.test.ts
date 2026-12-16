@@ -16,6 +16,7 @@ const status = (overrides: Partial<GitStatus>): GitStatus => ({
   changes: [],
   staged: [],
   conflicts: [],
+  submodules: [],
   operation: { kind: 'cherryPick', identity: 'CHERRY_PICK_HEAD:1:2:3:4', index: null },
   upstream: null,
   remoteElsewhere: false,

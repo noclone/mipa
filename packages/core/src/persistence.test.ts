@@ -136,7 +136,7 @@ describe('loadWorkspace', () => {
   it('writes the agreed format', () => {
     expect(JSON.parse(serializeWorkspace(sample()))).toEqual({
       format: 'mipa-workspace',
-      version: 20,
+      version: 21,
       workspace: {
         projects: [
           {
@@ -389,6 +389,14 @@ describe('loadWorkspace', () => {
     const loaded = await loadWorkspace(filePath);
     expect(loaded.status).toBe('loaded');
     expect(loaded.state.settings.resumeAfterRestart).toBe(true);
+  });
+
+  it('reads a version 20 file, from before diff tabs could show a submodule', async () => {
+    const saved = JSON.parse(serializeWorkspace(sample()));
+    await writeRaw({ ...saved, version: 20 });
+    const loaded = await loadWorkspace(filePath);
+    expect(loaded.status).toBe('loaded');
+    expect(loaded.state.projects).toEqual(sample().projects);
   });
 
   it('reads a version 19 file, whose settings keep the default terminal font', async () => {
@@ -656,7 +664,7 @@ describe('loadWorkspace', () => {
   });
 
   it('refuses a file from a newer mipa and leaves it untouched', async () => {
-    const newer = JSON.stringify({ format: 'mipa-workspace', version: 21, workspace: {} });
+    const newer = JSON.stringify({ format: 'mipa-workspace', version: 22, workspace: {} });
     await writeRaw(newer);
     await expect(loadWorkspace(filePath)).rejects.toBeInstanceOf(NewerWorkspaceFormatError);
     expect(await readFile(filePath, 'utf8')).toBe(newer);
