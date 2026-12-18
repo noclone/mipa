@@ -1083,16 +1083,11 @@ try {
     const stored = fs.readdirSync(path.join(stateBase, 'mipa', 'clipboard', conversationId));
     check('kept on disk for the conversation', stored.length === 1, JSON.stringify(stored));
     await shot('c1-copied');
-    execSync("printf '%s' 'overwritten' | xclip -selection clipboard", {
-      stdio: ['ignore', 'ignore', 'ignore'],
-      env: clipboardEnv,
-    });
+    await evaluate(`navigator.clipboard.writeText('overwritten')`);
     await clickText('.clipboard-row .again', 'Copy again');
     await sleep(500);
-    check(
-      'copy again restores it',
-      execSync('xclip -selection clipboard -o', { encoding: 'utf8', env: clipboardEnv }) === MARKER,
-    );
+    const restored = await evaluate('navigator.clipboard.readText()');
+    check('copy again restores it', restored === MARKER, JSON.stringify(restored));
     const bar = await evaluate(`document.querySelector('.status-bar')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
     const usageTitle = await evaluate(`document.querySelector('.status-bar .usage-trigger')?.title ?? null`);
     console.log('INFO status bar', JSON.stringify(bar), 'usage title', JSON.stringify(usageTitle));
