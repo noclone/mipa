@@ -48,17 +48,20 @@ const copiesToClipboard = (item: ConversationItem): boolean => {
 
 const answerOf = (items: readonly ConversationItem[]): AssistantItem[] => {
   const answer: AssistantItem[] = [];
-  let bridged = true;
+  let atEnd = true;
+  let copying = false;
   for (const item of items.toReversed()) {
     if (item.kind === 'assistant') {
-      if (!bridged) {
+      if (!atEnd && !copying) {
         break;
       }
       answer.unshift(item);
-      bridged = false;
-    } else if (copiesToClipboard(item)) {
-      bridged = true;
-    } else if (item.kind !== 'thinking' || answer.length === 0) {
+      atEnd = false;
+      copying = false;
+    } else if (item.kind === 'tool') {
+      atEnd = false;
+      copying ||= copiesToClipboard(item);
+    } else if (item.kind !== 'thinking' || atEnd) {
       break;
     }
   }

@@ -103,6 +103,24 @@ describe('chatBlocks', () => {
     ]);
   });
 
+  it('keeps in view the answer written before calls that include a clipboard copy, even a failed one', () => {
+    const failed = {
+      ...ran('t2', 'cat <<CMD | xclip -selection clipboard\nls\nCMD'),
+      status: 'failed',
+    } as ConversationItem;
+    expect(
+      shape([user('u1'), tool('t1'), said('a1'), failed, thought('h1'), tool('t3'), said('a2'), turn('turn1')]),
+    ).toEqual(['u1', 'turn(t1,t2,h1,t3|a1,a2|)']);
+    expect(shape([user('u1'), said('a1'), tool('t1'), failed, tool('t3'), turn('turn1')])).toEqual([
+      'u1',
+      'turn(t1,t2,t3|a1|)',
+    ]);
+    expect(shape([user('u1'), said('a1'), failed, said('a2'), tool('t3'), said('a3'), turn('turn1')])).toEqual([
+      'u1',
+      'turn(a1,t2,a2,t3|a3|)',
+    ]);
+  });
+
   it('tells a clipboard copy from other commands', () => {
     const answerAfter = (command: string) =>
       shape([user('u1'), said('a1'), ran('t1', command), said('a2'), turn('turn1')])[1];
