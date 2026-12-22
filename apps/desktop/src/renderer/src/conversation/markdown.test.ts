@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderMarkdown } from './markdown';
+import { renderMarkdown, renderMarkdownDocument } from './markdown';
 
 describe('renderMarkdown', () => {
   it('renders common markdown', () => {
@@ -25,5 +25,28 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown('```sh\nls -la\n```\n\n1. run:\n\n       echo <hi>\n');
     expect(html.match(/<div class="code-block">/g)).toHaveLength(2);
     expect(html.match(/class="icon-button code-copy"/g)).toHaveLength(2);
+  });
+});
+
+describe('renderMarkdownDocument', () => {
+  it('joins the lines of a paragraph', () => {
+    expect(renderMarkdownDocument('1\n2')).toBe('<p>1\n2</p>\n');
+  });
+
+  it('escapes raw HTML and keeps links and code blocks as in the chat', () => {
+    expect(renderMarkdownDocument('<b>x</b>')).toBe('<p>&lt;b&gt;x&lt;/b&gt;</p>\n');
+    expect(renderMarkdownDocument('[docs](https://example.com)')).toContain('target="_blank"');
+    expect(renderMarkdownDocument('```\nls\n```')).toContain('code-copy');
+  });
+
+  it('shows the front matter as a code block, not as a heading', () => {
+    const html = renderMarkdownDocument('---\nname: demo\n---\n\n# Title\n');
+    expect(html).toContain('<code class="language-yaml">name: demo\n</code>');
+    expect(html).toContain('<h1>Title</h1>');
+    expect(html).not.toContain('<h2>');
+  });
+
+  it('leaves a rule further down alone', () => {
+    expect(renderMarkdownDocument('a\n\n---\n\nb\n\n---\n').match(/<hr>/g)).toHaveLength(2);
   });
 });

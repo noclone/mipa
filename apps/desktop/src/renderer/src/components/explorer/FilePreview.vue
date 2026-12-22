@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { Project, RelativePath } from '@mipa/protocol';
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useCore } from '../../core/connection';
 import { useFileActions } from '../../explorer/file-actions';
 import { createFileDocument, type EditorPort, type SaveState } from '../../explorer/file-document';
 import { type ExplorerView, useFileExplorer } from '../../explorer/file-explorer';
 import { entryIconUrl } from '../../explorer/file-icon-urls';
 import { entryIcon } from '../../explorer/file-icons';
+import { createMarkdownPreview, isMarkdownPath, localMarkdownPreviewStorage } from '../../explorer/markdown-preview';
 import { useToasts } from '../../ui/toasts';
+import MarkdownFile from './MarkdownFile.vue';
 import type MonacoFileComponent from './MonacoFile.vue';
 
 const MonacoFile = defineAsyncComponent(() => import('./MonacoFile.vue'));
@@ -19,6 +21,7 @@ const explorer = useFileExplorer();
 const actions = useFileActions();
 const toasts = useToasts();
 const editor = useTemplateRef<InstanceType<typeof MonacoFileComponent>>('editor');
+const rendered = useTemplateRef<InstanceType<typeof MarkdownFile>>('rendered');
 
 const projectId = props.project.id;
 const path = props.path;
@@ -63,13 +66,47 @@ const status = computed(() => statusOf(save.value));
 const sizeLabel = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
 
+const isMarkdown = isMarkdownPath(path);
+const preview = createMarkdownPreview(localMarkdownPreviewStorage, path);
+const previewShown = preview.shown;
+const editedText = ref<string | null>(null);
+let editorPort: EditorPort | null = null;
+
+const refreshPreview = (): void => {
+  if (previewShown.value && editorPort !== null) {
+    editedText.value = editorPort.text();
+  }
+};
+
+const onChange = (): void => {
+  document.edited();
+  refreshPreview();
+};
+
 let focusWhenReady = false;
 
+const focus = (): void => {
+  const target = previewShown.value ? rendered.value : editor.value;
+  if (target === null) {
+    focusWhenReady = true;
+  } else {
+    target.focus();
+  }
+};
+
+const togglePreview = async (): Promise<void> => {
+  preview.toggle();
+  refreshPreview();
+  await nextTick();
+  focus();
+};
+
 const onReady = (port: EditorPort): void => {
+  editorPort = port;
   document.attach(port);
   if (focusWhenReady) {
     focusWhenReady = false;
-    void nextTick(() => editor.value?.focus());
+    void nextTick(focus);
   }
 };
 
@@ -92,15 +129,7 @@ onBeforeUnmount(() => {
   });
 });
 
-defineExpose({
-  focus: (): void => {
-    if (editor.value === null) {
-      focusWhenReady = true;
-    } else {
-      editor.value.focus();
-    }
-  },
-});
+defineExpose({ focus });
 </script>
 
 <template>
@@ -110,6 +139,9 @@ defineExpose({
       <img class="kind" :src="icon" alt="" width="16" height="16" />
       <span class="path" :title="path">{{ path }}</span>
       <span v-if="status !== null" class="status" :class="save.kind">{{ status }}</span>
+      <button v-if="isText && isMarkdown" type="button" class="button small preview-toggle" @click="togglePreview">
+        {{ previewShown ? 'Edit' : 'Preview' }}
+      </button>
       <button v-if="isText" type="button" class="button small" @click="openInNvim">Open in nvim</button>
       <button
         v-else-if="load.kind === 'ready'"
@@ -128,18 +160,28 @@ defineExpose({
     <div class="body">
       <p v-if="load.kind === 'loading'" class="message">Loading…</p>
       <p v-else-if="load.kind === 'failed'" class="message">{{ load.message }}</p>
-      <MonacoFile
-        v-else-if="load.content.kind === 'text'"
-        ref="editor"
-        :path="path"
-        :text="load.content.text"
-        :view-state="view.editorState(path)"
-        @ready="onReady"
-        @change="document.edited()"
-        @save="document.flush()"
-        @blur="document.flush()"
-        @leave="view.keepEditorState(path, $event)"
-      />
+      <template v-else-if="load.content.kind === 'text'">
+        <MonacoFile
+          ref="editor"
+          :class="{ covered: previewShown }"
+          :path="path"
+          :text="load.content.text"
+          :view-state="view.editorState(path)"
+          @ready="onReady"
+          @change="onChange"
+          @save="document.flush()"
+          @blur="document.flush()"
+          @leave="view.keepEditorState(path, $event)"
+        />
+        <MarkdownFile
+          v-if="previewShown"
+          ref="rendered"
+          class="rendered"
+          :text="editedText ?? load.content.text"
+          :scroll-top="view.previewScroll(path)"
+          @leave="view.keepPreviewScroll(path, $event)"
+        />
+      </template>
       <div v-else-if="load.content.kind === 'image'" class="image">
         <img :src="`data:${load.content.mediaType};base64,${load.content.data}`" :alt="name" />
       </div>
@@ -218,6 +260,15 @@ defineExpose({
   position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.covered {
+  visibility: hidden;
+}
+
+.rendered {
+  position: absolute;
+  inset: 0;
 }
 
 .message {

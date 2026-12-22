@@ -2218,6 +2218,75 @@ try {
     await waitFor('the long file shows again', longShown, 8000);
     await sleep(400);
     check('the scroll is kept across a change of file', (await firstLine()) === scrolledTo, String(await firstLine()));
+
+    const notesFile = path.join(projectDir, 'NOTES.md');
+    const notes = (title) =>
+      `---\nname: notes\n---\n\n# ${title}\n\n**In short:** a paragraph\non two lines, with \`code\` and a [link](https://example.com).\n\n## Steps\n\n> A quote.\n>\n> Its second paragraph.\n\n- one\n- two\n  - nested\n\n### Table\n\n| Name | Value |\n| --- | --- |\n| a | 1 |\n\n\`\`\`sh\nls -la\n\`\`\`\n\n---\n\n${Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}.\n\n`).join('')}`;
+    fs.writeFileSync(notesFile, notes('Notes'));
+    await waitFor(
+      'the Markdown file shows in the tree',
+      `[...document.querySelectorAll('.explorer-pane [role=treeitem]')].some((r) => r.innerText.trim() === 'NOTES.md')`,
+      8000,
+    );
+    check(
+      'a file that is not Markdown has no Preview button',
+      await evaluate(`document.querySelector('.explorer-pane .preview-toggle') === null`),
+    );
+    await clickRow('NOTES.md');
+    const heading = (title) =>
+      `document.querySelector('.explorer-pane .markdown-file h1')?.innerText === ${JSON.stringify(title)}`;
+    await waitFor(
+      'a Markdown file opens as source, with a Preview button',
+      `document.querySelector('.explorer-pane .preview-toggle')?.innerText.trim() === 'Preview' && document.querySelector('.explorer-pane .markdown-file') === null && (document.querySelector('.explorer-pane .view-lines')?.innerText ?? '').includes('Notes')`,
+      8000,
+    );
+    await clickText('.explorer-pane .preview-toggle', 'Preview');
+    await waitFor(
+      'Preview shows the file rendered, with the focus',
+      `${heading('Notes')} && document.activeElement?.classList.contains('markdown-file') === true`,
+      8000,
+    );
+    await shot('t9-markdown-preview');
+    fs.writeFileSync(notesFile, notes('Changed'));
+    await waitFor('the preview follows a change on disk', heading('Changed'), 8000);
+    const previewScroll = () => evaluate(`document.querySelector('.explorer-pane .markdown-file')?.scrollTop ?? null`);
+    const previewBody = await rectOf('.explorer-pane .markdown-file');
+    for (let turn = 0; turn < 5; turn += 1) {
+      await cdp('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: previewBody.cx,
+        y: previewBody.cy,
+        deltaX: 0,
+        deltaY: 120,
+      });
+    }
+    await sleep(600);
+    const previewScrolledTo = await previewScroll();
+    check('the wheel scrolls the preview', previewScrolledTo > 100, String(previewScrolledTo));
+    await clickRow('README.md');
+    await waitFor('another Markdown file opens rendered too', heading('App'), 8000);
+    await clickRow('NOTES.md');
+    await waitFor('the first Markdown file shows again', heading('Changed'), 8000);
+    check(
+      'the scroll of the preview is kept across a change of file',
+      (await previewScroll()) === previewScrolledTo,
+      String(await previewScroll()),
+    );
+    await clickText('.explorer-pane .preview-toggle', 'Edit');
+    await waitFor(
+      'Edit goes back to the source, with the focus',
+      `document.querySelector('.explorer-pane .markdown-file') === null && ${showsFocused('Changed')}`,
+      8000,
+    );
+    await typeText('typed ');
+    await clickText('.explorer-pane .preview-toggle', 'Preview');
+    await waitFor(
+      'the preview shows what was just typed',
+      `(document.querySelector('.explorer-pane .markdown-file')?.innerText ?? '').includes('typed ')`,
+      8000,
+    );
+    await sleep(1000);
+    check('the edit is saved', fs.readFileSync(notesFile, 'utf8').includes('typed '));
   } else if (phase === 'reminder') {
     const MESSAGE =
       '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';

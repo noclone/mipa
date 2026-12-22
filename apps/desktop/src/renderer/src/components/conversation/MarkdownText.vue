@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
-import { CODE_COPY_SELECTOR, copiedCodeOf, renderMarkdown } from '../../conversation/markdown';
+import { CODE_COPY_SELECTOR, copiedCodeOf, renderMarkdown, renderMarkdownDocument } from '../../conversation/markdown';
 
-const props = defineProps<{ text: string }>();
+const props = defineProps<{ text: string; document?: boolean }>();
 
 const COPIED_MS = 1500;
 const timers = new Map<Element, ReturnType<typeof setTimeout>>();
 
-const html = computed(() => renderMarkdown(props.text));
+const html = computed(() => (props.document ? renderMarkdownDocument(props.text) : renderMarkdown(props.text)));
 const root = useTemplateRef<HTMLDivElement>('root');
 
 const copyCode = async (event: MouseEvent): Promise<void> => {

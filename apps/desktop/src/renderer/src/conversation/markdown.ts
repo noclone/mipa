@@ -1,18 +1,5 @@
 import MarkdownIt from 'markdown-it';
 
-const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
-
-const defaultLinkOpen =
-  markdown.renderer.rules.link_open ??
-  ((tokens, index, options, _env, self) => self.renderToken(tokens, index, options));
-
-markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
-  const token = tokens[index];
-  token?.attrSet('target', '_blank');
-  token?.attrSet('rel', 'noopener noreferrer');
-  return defaultLinkOpen(tokens, index, options, env, self);
-};
-
 const ICON_ATTRIBUTES =
   'class="code-copy-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
 
@@ -23,13 +10,33 @@ const COPY_BUTTON =
   `<svg ${ICON_ATTRIBUTES} data-icon="check" stroke-width="2.4"><path d="M5 12l5 5 9-10"/></svg>` +
   '</button>';
 
-for (const rule of ['fence', 'code_block'] as const) {
-  const render = markdown.renderer.rules[rule];
-  if (render !== undefined) {
-    markdown.renderer.rules[rule] = (tokens, index, options, env, self) =>
-      `<div class="code-block">${render(tokens, index, options, env, self)}${COPY_BUTTON}</div>\n`;
+const createMarkdown = (breaks: boolean) => {
+  const markdown = new MarkdownIt({ html: false, linkify: true, breaks });
+
+  const defaultLinkOpen =
+    markdown.renderer.rules.link_open ??
+    ((tokens, index, options, _env, self) => self.renderToken(tokens, index, options));
+
+  markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    const token = tokens[index];
+    token?.attrSet('target', '_blank');
+    token?.attrSet('rel', 'noopener noreferrer');
+    return defaultLinkOpen(tokens, index, options, env, self);
+  };
+
+  for (const rule of ['fence', 'code_block'] as const) {
+    const render = markdown.renderer.rules[rule];
+    if (render !== undefined) {
+      markdown.renderer.rules[rule] = (tokens, index, options, env, self) =>
+        `<div class="code-block">${render(tokens, index, options, env, self)}${COPY_BUTTON}</div>\n`;
+    }
   }
-}
+
+  return markdown;
+};
+
+const chatMarkdown = createMarkdown(true);
+const documentMarkdown = createMarkdown(false);
 
 export const CODE_COPY_SELECTOR = 'button.code-copy';
 
@@ -38,4 +45,9 @@ export const copiedCodeOf = (button: Element): string | null => {
   return text === undefined || text === null ? null : text.replace(/\n$/, '');
 };
 
-export const renderMarkdown = (text: string): string => markdown.render(text);
+export const renderMarkdown = (text: string): string => chatMarkdown.render(text);
+
+const FRONT_MATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+export const renderMarkdownDocument = (text: string): string =>
+  documentMarkdown.render(text.replace(FRONT_MATTER, (_match, yaml: string) => `~~~~yaml\n${yaml}\n~~~~\n`));

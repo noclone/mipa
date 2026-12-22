@@ -322,6 +322,16 @@ describe('createFileExplorer', () => {
     expect(explorer.view(PROJECT, PANE).editorState('src/main.ts')).toBeNull();
   });
 
+  it('keeps the scroll of each previewed file of a tab until its pane is closed', async () => {
+    explorer.attach(PROJECT);
+    explorer.view(PROJECT, PANE).keepPreviewScroll('README.md', 240);
+    expect(explorer.view(PROJECT, PANE).previewScroll('README.md')).toBe(240);
+    expect(explorer.view(PROJECT, PANE).previewScroll('NOTES.md')).toBe(0);
+    core.workspace.value = workspaceWith([PROJECT]);
+    await settle();
+    expect(explorer.view(PROJECT, PANE).previewScroll('README.md')).toBe(0);
+  });
+
   it('forgets the view of a tab once its pane is closed', async () => {
     explorer.attach(PROJECT);
     const pane = explorer.view(PROJECT, PANE);

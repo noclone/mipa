@@ -44,6 +44,8 @@ export interface ExplorerView {
   openHandled(): void;
   editorState(path: RelativePath): EditorViewState | null;
   keepEditorState(path: RelativePath, state: EditorViewState): void;
+  previewScroll(path: RelativePath): number;
+  keepPreviewScroll(path: RelativePath, scrollTop: number): void;
 }
 
 export type ExplorerViewOwner = { readonly kind: 'panel' } | { readonly kind: 'pane'; readonly paneId: PaneId };
@@ -183,6 +185,7 @@ class ExplorerViewState implements ExplorerView {
   readonly pendingOpen = ref<RelativePath | null>(null);
   readonly #core: CoreConnection;
   readonly #editorStates = new Map<RelativePath, EditorViewState>();
+  readonly #previewScrolls = new Map<RelativePath, number>();
   #searchTimer: ReturnType<typeof setTimeout> | null = null;
   #searchSerial = 0;
 
@@ -227,6 +230,14 @@ class ExplorerViewState implements ExplorerView {
 
   keepEditorState(path: RelativePath, state: EditorViewState): void {
     this.#editorStates.set(path, state);
+  }
+
+  previewScroll(path: RelativePath): number {
+    return this.#previewScrolls.get(path) ?? 0;
+  }
+
+  keepPreviewScroll(path: RelativePath, scrollTop: number): void {
+    this.#previewScrolls.set(path, scrollTop);
   }
 
   searchAgain(): void {
