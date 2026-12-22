@@ -1,4 +1,5 @@
 import {
+  activePaneId,
   type FileKind,
   type Group,
   layoutPanes,
@@ -124,7 +125,22 @@ export const useContextMenus = (): ContextMenus => {
     },
     openForTab: (event, project, tab) => {
       const at = target({ project, tab });
-      open(event, [...entry('tab.rename', at), ...entry('tab.close', at), 'separator', ...entry('tab.new', at)]);
+      const sendTargets = project.tabs.flatMap((other, index) =>
+        other.id === tab.id || index >= MAX_TAB_NUMBER
+          ? []
+          : [
+              action(`Send to tab ${index + 1} · ${tabLabels.of(other, project).text}`, () =>
+                core.request('tab.join', { tabId: tab.id, targetPaneId: activePaneId(other), side: 'right' }),
+              ),
+            ],
+      );
+      open(event, [
+        ...entry('tab.rename', at),
+        ...entry('tab.close', at),
+        'separator',
+        ...(sendTargets.length === 0 ? [] : [...sendTargets, 'separator' as const]),
+        ...entry('tab.new', at),
+      ]);
     },
     openForProject: (event, project) => {
       const at = target({ project });

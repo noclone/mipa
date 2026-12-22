@@ -67,6 +67,9 @@ export const METHOD_EXPOSURE: MethodExposure = {
   ),
   'tab.rename': write('Rename a tab, or null to go back to its automatic name.'),
   'tab.move': write('Move a tab to an index within its project.'),
+  'tab.join': write(
+    'Move the whole layout of a tab next to a pane of another tab of its project, on a side of it. The emptied tab closes.',
+  ),
   'tab.activate': write('Show a tab and make its project the active one.'),
   'pane.split': write('Split a pane in two, "row" side by side or "column" stacked. Returns the id of the new pane.'),
   'pane.close': write('Close a pane. A terminal in it is killed; a conversation in it keeps existing.'),

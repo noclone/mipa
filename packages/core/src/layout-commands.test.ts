@@ -303,3 +303,41 @@ describe('pane.sendToTab', () => {
     );
   });
 });
+
+describe('tab.join', () => {
+  it('moves the whole layout of a tab next to a pane, keeping its arrangement and its active pane', async () => {
+    const { workspace, project, tab, firstPane, projectId } = await setup();
+    const sourceTab = tab().id;
+    const { paneId: below } = await workspace.execute('pane.split', { paneId: firstPane, direction: 'column' });
+    const { tabId: target, paneId: targetPane } = await workspace.execute('tab.create', { projectId });
+    await workspace.execute('tab.activate', { tabId: sourceTab });
+    await workspace.execute('tab.join', { tabId: sourceTab, targetPaneId: targetPane, side: 'right' });
+    expect(project().tabs.map((t) => t.id)).toEqual([target]);
+    expect(project().activeTabId).toBe(target);
+    expect(shape(tab(target).root)).toEqual({ row: [targetPane, { column: [firstPane, below] }] });
+    expect(activePaneId(tab(target))).toBe(below);
+  });
+
+  it('shows the joined tab when another one was active', async () => {
+    const { workspace, project, tab, firstPane, projectId } = await setup();
+    const target = tab().id;
+    const { tabId: source, paneId: sourcePane } = await workspace.execute('tab.create', { projectId });
+    const { tabId: other } = await workspace.execute('tab.create', { projectId });
+    await workspace.execute('tab.join', { tabId: source, targetPaneId: firstPane, side: 'up' });
+    expect(project().tabs.map((t) => t.id)).toEqual([target, other]);
+    expect(project().activeTabId).toBe(target);
+    expect(shape(tab(target).root)).toEqual({ column: [sourcePane, firstPane] });
+  });
+
+  it('refuses a pane of the tab itself and a pane of another project', async () => {
+    const { workspace, tab, firstPane } = await setup();
+    const { projectId: other } = await workspace.execute('project.add', { rootPath: '/work/b' });
+    const otherTab = workspace.state.projects.find((p) => p.id === other)?.tabs[0] as Tab;
+    for (const targetPaneId of [firstPane, activePaneId(otherTab)]) {
+      await expectCommandError(
+        workspace.execute('tab.join', { tabId: tab().id, targetPaneId, side: 'left' }),
+        'invalid_params',
+      );
+    }
+  });
+});

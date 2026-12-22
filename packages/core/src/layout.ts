@@ -1,6 +1,7 @@
 import {
   type FocusDirection,
   type LayoutNode,
+  layoutPanes,
   MIN_SPLIT_WEIGHT,
   type PaneId,
   type PaneNode,
@@ -78,16 +79,17 @@ const replacePane = (node: LayoutNode, paneId: PaneId, replace: (pane: PaneNode)
   return children.length === 0 ? null : { ...node, children, weights: rescale(weights) };
 };
 
-export const insertPane = (
+export const insertLayout = (
   root: LayoutNode,
   targetId: PaneId,
   side: FocusDirection,
-  newPane: PaneNode,
+  added: LayoutNode,
   splitId: SplitId,
 ): LayoutNode => {
   requirePane(root, targetId);
-  if (containsPane(root, newPane.id)) {
-    throw new LayoutError(`pane ${newPane.id} is already in this layout`);
+  const shared = layoutPanes(added).find((pane) => containsPane(root, pane.id));
+  if (shared !== undefined) {
+    throw new LayoutError(`pane ${shared.id} is already in this layout`);
   }
   const direction: SplitDirection = side === 'left' || side === 'right' ? 'row' : 'column';
   const before = side === 'left' || side === 'up';
@@ -95,11 +97,19 @@ export const insertPane = (
     kind: 'split',
     id: splitId,
     direction,
-    children: before ? [newPane, pane] : [pane, newPane],
+    children: before ? [added, pane] : [pane, added],
     weights: [0.5, 0.5],
   });
   return normalizeLayout(replacePane(root, targetId, split) ?? root);
 };
+
+export const insertPane = (
+  root: LayoutNode,
+  targetId: PaneId,
+  side: FocusDirection,
+  newPane: PaneNode,
+  splitId: SplitId,
+): LayoutNode => insertLayout(root, targetId, side, newPane, splitId);
 
 export const splitPane = (
   root: LayoutNode,

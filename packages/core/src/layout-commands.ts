@@ -4,6 +4,7 @@ import { CommandError } from './errors';
 import {
   containsSplit,
   findNeighbor,
+  insertLayout,
   insertPane,
   LayoutError,
   removePane,
@@ -33,6 +34,7 @@ type LayoutMethod =
   | 'tab.close'
   | 'tab.rename'
   | 'tab.move'
+  | 'tab.join'
   | 'tab.activate'
   | 'pane.split'
   | 'pane.close'
@@ -86,6 +88,31 @@ export const layoutHandlers: Handlers<LayoutMethod> = {
       );
     }
     return { result: {}, events: [{ type: 'tab.moved', projectId: project.id, tabId, index }] };
+  },
+
+  'tab.join': async (context, { tabId, targetPaneId, side }) => {
+    const { state } = context;
+    const source = locateTab(state, tabId);
+    const target = locatePane(state, targetPaneId);
+    if (target.tab.id === tabId) {
+      throw new CommandError('invalid_params', `pane ${targetPaneId} is already in tab ${tabId}`);
+    }
+    if (target.project.id !== source.project.id) {
+      throw new CommandError('invalid_params', 'a tab can only join a tab of its own project');
+    }
+    const splitId = SplitId.parse(context.newId());
+    return {
+      result: {},
+      events: [
+        { type: 'tab.closed', projectId: source.project.id, tabId },
+        tabUpdated(target, {
+          root: insertLayout(target.tab.root, targetPaneId, side, source.tab.root, splitId),
+          panesByRecency: [...source.tab.panesByRecency, ...target.tab.panesByRecency],
+          zoomedPaneId: null,
+        }),
+        ...activationEvents(state, target),
+      ],
+    };
   },
 
   'tab.activate': async ({ state }, { tabId }) => ({

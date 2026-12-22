@@ -1,4 +1,4 @@
-import type { PaneDropSide } from '@mipa/protocol';
+import type { FocusDirection, PaneDropSide } from '@mipa/protocol';
 
 export interface Box {
   readonly left: number;
@@ -9,20 +9,24 @@ export interface Box {
 
 export const EDGE_FRACTION = 0.25;
 
-export const dropSide = (box: Box, x: number, y: number): PaneDropSide => {
-  const distances: readonly (readonly [PaneDropSide, number])[] = [
-    ['left', (x - box.left) / box.width],
-    ['right', (box.left + box.width - x) / box.width],
-    ['up', (y - box.top) / box.height],
-    ['down', (box.top + box.height - y) / box.height],
+const nearestEdge = (box: Box, x: number, y: number): { side: FocusDirection; distance: number } => {
+  const right = (box.left + box.width - x) / box.width;
+  const others: readonly { side: FocusDirection; distance: number }[] = [
+    { side: 'left', distance: (x - box.left) / box.width },
+    { side: 'up', distance: (y - box.top) / box.height },
+    { side: 'down', distance: (box.top + box.height - y) / box.height },
   ];
-  let nearest: readonly [PaneDropSide, number] = ['center', EDGE_FRACTION];
-  for (const candidate of distances) {
-    if (candidate[1] < nearest[1]) {
-      nearest = candidate;
-    }
-  }
-  return nearest[0];
+  return others.reduce((nearest, edge) => (edge.distance < nearest.distance ? edge : nearest), {
+    side: 'right',
+    distance: right,
+  });
+};
+
+export const edgeSide = (box: Box, x: number, y: number): FocusDirection => nearestEdge(box, x, y).side;
+
+export const dropSide = (box: Box, x: number, y: number): PaneDropSide => {
+  const { side, distance } = nearestEdge(box, x, y);
+  return distance < EDGE_FRACTION ? side : 'center';
 };
 
 export const dropZone = (box: Box, side: PaneDropSide): Box => {

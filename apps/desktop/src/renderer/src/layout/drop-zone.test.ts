@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropSide, dropZone } from './drop-zone';
+import { dropSide, dropZone, edgeSide } from './drop-zone';
 
 const box = { left: 100, top: 50, width: 400, height: 200 };
 
@@ -19,6 +19,15 @@ describe('dropSide', () => {
   it('compares edges relative to the size of the pane', () => {
     expect(dropSide(box, 140, 60)).toBe('up');
     expect(dropSide(box, 120, 80)).toBe('left');
+  });
+});
+
+describe('edgeSide', () => {
+  it('always picks an edge, the right one at the exact center', () => {
+    expect(edgeSide(box, 300, 150)).toBe('right');
+    expect(edgeSide(box, 220, 150)).toBe('left');
+    expect(edgeSide(box, 300, 120)).toBe('up');
+    expect(edgeSide(box, 300, 180)).toBe('down');
   });
 });
 

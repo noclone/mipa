@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import type { Project, Tab, TabId } from '@mipa/protocol';
-import { computed, shallowRef, useTemplateRef } from 'vue';
+import type { Project, ProjectId, Tab, TabId } from '@mipa/protocol';
+import { computed, shallowRef, useTemplateRef, watch } from 'vue';
 import { tabBadge } from '../conversation/attention';
 import { useCore } from '../core/connection';
 import { changeLetter } from '../git/change-rows';
 import { commandTarget, useCommands } from '../keyboard/commands';
 import type { Box } from '../layout/drop-zone';
+import { lastOtherTab, withRecentTab } from '../layout/recent-tabs';
 import { insertion, isSamePlace, type Slot } from '../layout/reorder';
 import { useContextMenus } from '../ui/context-menus';
-import { boxOf, NEW_TAB_ATTRIBUTE, TAB_ID_ATTRIBUTE } from '../ui/pane-drag';
+import { boxOf, type EdgeTarget, edgeTargetAt, NEW_TAB_ATTRIBUTE, TAB_ID_ATTRIBUTE } from '../ui/pane-drag';
 import { usePointerDrags } from '../ui/pointer-drag';
 import { useTabLabels } from '../ui/tab-labels';
 import AppIcon from './AppIcon.vue';
 import AttentionBadge from './AttentionBadge.vue';
 import DropMarker from './DropMarker.vue';
+import DropZone from './DropZone.vue';
 import TabIcon from './TabIcon.vue';
 
 const props = defineProps<{ project: Project }>();
@@ -29,6 +31,18 @@ const attention = computed(() =>
 const bar = useTemplateRef<HTMLDivElement>('bar');
 const dragged = shallowRef<TabId | null>(null);
 const marker = shallowRef<{ readonly index: number; readonly box: Box } | null>(null);
+const joinTarget = shallowRef<EdgeTarget | null>(null);
+const recentTabs = new Map<ProjectId, TabId[]>();
+
+watch(
+  () => [props.project.id, props.project.activeTabId] as const,
+  ([projectId, tabId]) => {
+    if (tabId !== null) {
+      recentTabs.set(projectId, withRecentTab(recentTabs.get(projectId) ?? [], tabId));
+    }
+  },
+  { immediate: true },
+);
 
 const MARKER_PX = 2;
 
@@ -44,7 +58,48 @@ const tabSlots = (): Slot<TabId>[] =>
     return { id: element.getAttribute(TAB_ID_ATTRIBUTE) as TabId, start: box.left, end: box.left + box.width };
   });
 
+const showTab = (tabId: TabId): void => {
+  if (props.project.tabs.some((tab) => tab.id === tabId)) {
+    void core.request('tab.activate', { tabId }).catch(() => undefined);
+  }
+};
+
 const startDrag = (event: PointerEvent, tabId: TabId): void => {
+  let uncovered: TabId | null = null;
+
+  const paneTarget = (x: number, y: number): EdgeTarget | null => {
+    const target = edgeTargetAt(x, y);
+    const source = props.project.tabs.find((tab) => tab.id === tabId);
+    if (target === null || source === undefined) {
+      return null;
+    }
+    if (!source.panesByRecency.includes(target.paneId)) {
+      return target;
+    }
+    const other = lastOtherTab(
+      props.project.tabs.map((tab) => tab.id),
+      recentTabs.get(props.project.id) ?? [],
+      tabId,
+    );
+    if (uncovered === null && other !== null) {
+      uncovered = other;
+      showTab(other);
+    }
+    return null;
+  };
+
+  const finish = (): void => {
+    dragged.value = null;
+    marker.value = null;
+    joinTarget.value = null;
+  };
+
+  const restore = (): void => {
+    if (uncovered !== null) {
+      showTab(tabId);
+    }
+  };
+
   drags.start(event, {
     move: (moved) => {
       dragged.value = tabId;
@@ -52,8 +107,10 @@ const startDrag = (event: PointerEvent, tabId: TabId): void => {
       const hovered = document.elementFromPoint(moved.clientX, moved.clientY);
       if (element === null || hovered === null || !element.contains(hovered)) {
         marker.value = null;
+        joinTarget.value = paneTarget(moved.clientX, moved.clientY);
         return;
       }
+      joinTarget.value = null;
       const slots = tabSlots();
       const { index, at } = insertion(slots, tabId, moved.clientX, boxOf(element).left);
       const tab = boxOf(element.querySelector(`[${TAB_ID_ATTRIBUTE}]`) ?? element);
@@ -61,17 +118,24 @@ const startDrag = (event: PointerEvent, tabId: TabId): void => {
         ? null
         : { index, box: { left: at - MARKER_PX / 2, top: tab.top, width: MARKER_PX, height: tab.height } };
     },
-    drop: () => {
-      const target = marker.value;
-      dragged.value = null;
-      marker.value = null;
+    drop: (released) => {
+      const place = marker.value;
+      const target = place === null ? paneTarget(released.clientX, released.clientY) : null;
+      finish();
       if (target !== null) {
-        void core.request('tab.move', { tabId, index: target.index }).catch(() => undefined);
+        void core
+          .request('tab.join', { tabId, targetPaneId: target.paneId, side: target.side })
+          .catch(restore);
+        return;
+      }
+      restore();
+      if (place !== null) {
+        void core.request('tab.move', { tabId, index: place.index }).catch(() => undefined);
       }
     },
     cancel: () => {
-      dragged.value = null;
-      marker.value = null;
+      finish();
+      restore();
     },
   });
 };
@@ -148,6 +212,7 @@ const create = (): void => {
       <AppIcon name="plus" :size="14" />
     </button>
     <DropMarker v-if="marker !== null" :box="marker.box" />
+    <DropZone v-if="joinTarget !== null" :box="joinTarget.zone" />
   </div>
 </template>
 

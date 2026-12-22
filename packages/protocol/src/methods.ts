@@ -231,6 +231,10 @@ export const methods = {
     params: z.object({ tabId: TabId, index: Index }),
     result: Empty,
   },
+  'tab.join': {
+    params: z.object({ tabId: TabId, targetPaneId: PaneId, side: FocusDirection }),
+    result: Empty,
+  },
   'tab.activate': {
     params: z.object({ tabId: TabId }),
     result: Empty,

@@ -2386,6 +2386,124 @@ try {
     );
     check('the launcher is shown', await evaluate(`document.querySelector('.launcher') !== null`));
     await shot('l2-after-close');
+  } else if (phase === 'tabjoin') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const current = async () => (await freshState()).projects.find((p) => p.id === projectId);
+    const first = activeTabOf(await current());
+    const firstPane = panesOf(first.root)[0].id;
+    await core.call('pane.openTerminal', { paneId: firstPane });
+    const openTab = async () => {
+      const { tabId, paneId } = await core.call('tab.create', { projectId });
+      await sleep(600);
+      return { tabId, paneId };
+    };
+    const tabRect = (tabId) => rectOf(`[data-tab-id="${tabId}"]`);
+    const dragTo = async (from, to) => {
+      await mouse('mouseMoved', from.cx, from.cy);
+      await mouse('mousePressed', from.cx, from.cy, 'left', 1);
+      for (let step = 1; step <= 10; step++) {
+        await mouse(
+          'mouseMoved',
+          from.cx + ((to.x - from.cx) * step) / 10,
+          from.cy + ((to.y - from.cy) * step) / 10,
+          'left',
+          1,
+        );
+        await sleep(60);
+      }
+      await sleep(300);
+      await mouse('mouseMoved', to.x + 1, to.y, 'left', 1);
+      await sleep(200);
+    };
+    const release = async (to) => {
+      await mouse('mouseReleased', to.x, to.y, 'left', 0);
+      await sleep(600);
+    };
+    const sideOf = async (fraction) => {
+      const area = await rectOf('[data-pane-id]');
+      return { x: area.x + area.w * fraction, y: area.cy };
+    };
+    const zoneShown = () => evaluate(`document.querySelector('.indicator') !== null`);
+
+    const second = await openTab();
+    let to = await sideOf(0.8);
+    await dragTo(await tabRect(second.tabId), to);
+    check('dragging the active tab shows the other one', (await current()).activeTabId === first.id);
+    check('the landing side is highlighted', await zoneShown());
+    await shot('j1-active-tab-over-the-other');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await release(to);
+    let state = await current();
+    check(
+      'Esc cancels and shows the dragged tab again',
+      state.tabs.length === 2 && state.activeTabId === second.tabId && !(await zoneShown()),
+      JSON.stringify(state),
+    );
+
+    await dragTo(await tabRect(second.tabId), to);
+    await release(to);
+    state = await current();
+    let root = state.tabs[0].root;
+    check(
+      'the active tab joins the other one on the right',
+      state.tabs.length === 1 &&
+        root.direction === 'row' &&
+        panesOf(root)
+          .map((pane) => pane.id)
+          .join() === [firstPane, second.paneId].join(),
+      JSON.stringify(state.tabs),
+    );
+    await shot('j2-side-by-side');
+
+    const third = await openTab();
+    await core.call('pane.split', { paneId: third.paneId, direction: 'column' });
+    await core.call('tab.activate', { tabId: first.id });
+    await sleep(600);
+    to = await sideOf(0.1);
+    await dragTo(await tabRect(third.tabId), to);
+    await shot('j3-split-tab-over-the-left');
+    await release(to);
+    state = await current();
+    root = state.tabs[0].root;
+    check(
+      'a split tab lands whole on the left',
+      state.tabs.length === 1 && root.children[0].direction === 'column' && root.children.length === 3,
+      JSON.stringify(state.tabs),
+    );
+    await shot('j4-split-tab-joined');
+
+    const fourth = await openTab();
+    const fifth = await openTab();
+    const fourthRect = await tabRect(fourth.tabId);
+    to = { x: fourthRect.x + 4, y: fourthRect.cy };
+    await dragTo(await tabRect(fifth.tabId), to);
+    await release(to);
+    state = await current();
+    check(
+      'a drop in the bar still reorders',
+      state.tabs.map((tab) => tab.id).join() === [first.id, fifth.tabId, fourth.tabId].join(),
+      JSON.stringify(state.tabs),
+    );
+
+    const menuTab = await tabRect(fourth.tabId);
+    await click(menuTab.cx, menuTab.cy, 'right');
+    await sleep(300);
+    await shot('j5-tab-menu');
+    await clickMenuItem('Send to tab 2');
+    await sleep(500);
+    state = await current();
+    check(
+      'the menu sends the tab to the right of another one',
+      state.tabs.length === 2 &&
+        state.activeTabId === fifth.tabId &&
+        panesOf(activeTabOf(state).root)
+          .map((pane) => pane.id)
+          .join() === [fifth.paneId, fourth.paneId].join(),
+      JSON.stringify(state.tabs),
+    );
+    await shot('j6-sent-from-the-menu');
   } else if (phase === 'todo') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });

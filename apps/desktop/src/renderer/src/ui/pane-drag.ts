@@ -1,7 +1,7 @@
-import type { PaneDropSide, PaneId, TabId, WorkspaceState } from '@mipa/protocol';
+import type { FocusDirection, PaneDropSide, PaneId, TabId, WorkspaceState } from '@mipa/protocol';
 import { type InjectionKey, inject, type ShallowRef, shallowRef } from 'vue';
 import type { CoreConnection } from '../core/connection';
-import { type Box, dropSide, dropZone } from '../layout/drop-zone';
+import { type Box, dropSide, dropZone, edgeSide } from '../layout/drop-zone';
 import type { PointerDrags } from './pointer-drag';
 
 export type DropTarget =
@@ -26,6 +26,22 @@ export const NEW_TAB_ATTRIBUTE = 'data-new-tab';
 export const boxOf = (element: Element): Box => {
   const { left, top, width, height } = element.getBoundingClientRect();
   return { left, top, width, height };
+};
+
+export interface EdgeTarget {
+  readonly paneId: PaneId;
+  readonly side: FocusDirection;
+  readonly zone: Box;
+}
+
+export const edgeTargetAt = (x: number, y: number): EdgeTarget | null => {
+  const pane = document.elementFromPoint(x, y)?.closest(`[${PANE_ID_ATTRIBUTE}]`);
+  if (!pane) {
+    return null;
+  }
+  const box = boxOf(pane);
+  const side = edgeSide(box, x, y);
+  return { paneId: pane.getAttribute(PANE_ID_ATTRIBUTE) as PaneId, side, zone: dropZone(box, side) };
 };
 
 const tabOfPane = (state: WorkspaceState | null, paneId: PaneId): TabId | null => {
