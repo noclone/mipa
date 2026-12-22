@@ -1,11 +1,20 @@
 <script setup lang="ts">
+import type { ConversationId } from '@mipa/protocol';
 import { reactive } from 'vue';
 import { addedText, type FileEditKind, splitPath, type TurnFiles } from '../../conversation/turn-files';
+import { useCore } from '../../core/connection';
+import { conversationById } from '../../core/selectors';
+import { useFileActions } from '../../explorer/file-actions';
+import { useToasts } from '../../ui/toasts';
 import AppIcon from '../AppIcon.vue';
 import CopyButton from './CopyButton.vue';
 import ToolDiff from './ToolDiff.vue';
 
-defineProps<{ changes: TurnFiles; cwd: string | null }>();
+const props = defineProps<{ conversationId: ConversationId; changes: TurnFiles; cwd: string | null }>();
+
+const core = useCore();
+const actions = useFileActions();
+const toasts = useToasts();
 
 const EDIT_LABELS: Readonly<Record<FileEditKind, string>> = {
   added: 'Added',
@@ -23,6 +32,26 @@ const toggle = (set: Set<string>, key: string): void => {
     set.add(key);
   }
 };
+
+const openInEditor = async (path: string): Promise<void> => {
+  const state = core.workspace.value;
+  const conversation = state === null ? null : conversationById(state, props.conversationId);
+  if (conversation === null) {
+    return;
+  }
+  const failure = await actions.editAbsolute(conversation.projectId, path);
+  if (failure !== null) {
+    toasts.show({ kind: 'error', title: `Could not open ${splitPath(path, props.cwd).name}`, description: failure });
+  }
+};
+
+const onFileClick = (event: MouseEvent, path: string): void => {
+  if (event.ctrlKey) {
+    void openInEditor(path);
+  } else {
+    toggle(openFiles, path);
+  }
+};
 </script>
 
 <template>
@@ -38,7 +67,7 @@ const toggle = (set: Set<string>, key: string): void => {
         class="file-row"
         :aria-expanded="openFiles.has(file.path)"
         :title="file.path"
-        @click="toggle(openFiles, file.path)"
+        @click="onFileClick($event, file.path)"
       >
         <span class="name">{{ splitPath(file.path, cwd).name }}</span>
         <span v-if="splitPath(file.path, cwd).directory !== ''" class="directory">

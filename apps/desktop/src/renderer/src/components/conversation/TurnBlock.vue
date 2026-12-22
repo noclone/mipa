@@ -97,7 +97,12 @@ watch(
       <span v-if="time !== null" class="separator" aria-hidden="true">·</span>
       <span :title="tokensTitle">{{ tokens }}</span>
     </div>
-    <TurnFilesView v-if="changes.files.length > 0" :changes="changes" :cwd="cwd" />
+    <TurnFilesView
+      v-if="changes.files.length > 0"
+      :conversation-id="conversationId"
+      :changes="changes"
+      :cwd="cwd"
+    />
   </div>
 </template>
 

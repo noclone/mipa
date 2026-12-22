@@ -1,4 +1,4 @@
-import type { Project } from '@mipa/protocol';
+import type { Project, ProjectId } from '@mipa/protocol';
 import { describe, expect, it } from 'vitest';
 import { absolutePath, createFileActions } from './file-actions';
 
@@ -53,6 +53,16 @@ describe('createFileActions', () => {
     const failing = setup(null, false, true);
     await failing.actions.edit(project, 'a.md');
     expect(failing.actions.notice.value).toBe('Could not open a.md: no core');
+  });
+
+  it('opens a file by its absolute path in the editor, even outside the project, and returns a failure', async () => {
+    const project = 'p' as ProjectId;
+    const { actions, edited } = setup();
+    expect(await actions.editAbsolute(project, '/elsewhere/notes.md')).toBeNull();
+    expect(edited).toEqual([['p', '/elsewhere/notes.md']]);
+    const failing = setup(null, false, true);
+    expect(await failing.actions.editAbsolute(project, '/elsewhere/notes.md')).toBe('no core');
+    expect(failing.actions.notice.value).toBeNull();
   });
 
   it('opens, reveals and copies with absolute or relative paths', async () => {

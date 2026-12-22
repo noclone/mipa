@@ -9,6 +9,7 @@ export interface Clipboard {
 export interface FileActions {
   readonly notice: Readonly<Ref<string | null>>;
   edit(project: Project, path: RelativePath): Promise<void>;
+  editAbsolute(projectId: ProjectId, path: string): Promise<string | null>;
   open(rootPath: string, path: RelativePath): Promise<void>;
   showInFolder(rootPath: string, path: RelativePath): void;
   copyAbsolutePath(rootPath: string, path: RelativePath): Promise<void>;
@@ -41,6 +42,14 @@ export const createFileActions = (files: FilesBridge, clipboard: Clipboard, edit
         notice.value = null;
       } catch (error) {
         notice.value = `Could not open ${path}: ${messageOf(error)}`;
+      }
+    },
+    editAbsolute: async (projectId, path) => {
+      try {
+        await editor(projectId, path);
+        return null;
+      } catch (error) {
+        return messageOf(error);
       }
     },
     open: async (rootPath, path) => {

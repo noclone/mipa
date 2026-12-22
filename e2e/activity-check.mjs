@@ -67,7 +67,7 @@ app = spawn(electron, [appDir, '--remote-debugging-port=0', `--user-data-dir=${u
     XDG_RUNTIME_DIR: runtimeBase,
     XDG_STATE_HOME: stateBase,
     XDG_CONFIG_HOME: configHome,
-    ...(phase === 'resume' || phase === 'mcpsignin' ? { CLAUDE_CONFIG_DIR: isolatedClaudeDir } : {}),
+    ...(['resume', 'mcpsignin', 'turnfiles'].includes(phase) ? { CLAUDE_CONFIG_DIR: isolatedClaudeDir } : {}),
     WAYLAND_DISPLAY: compositorSocket,
     DISPLAY: xDisplay,
   },
@@ -187,6 +187,16 @@ const panesOf = (node) => (node.kind === 'pane' ? [node] : node.children.flatMap
 const check = (label, ok, detail = '') => console.log(ok ? 'OK' : 'FAIL', label, ok ? '' : detail);
 const mouse = async (type, x, y, button = 'left', buttons = 0) =>
   cdp('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+const ctrlClick = async (x, y) => {
+  await mouse('mouseMoved', x, y);
+  for (const [type, buttons] of [
+    ['mousePressed', 1],
+    ['mouseReleased', 0],
+  ]) {
+    await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1, modifiers: 2 });
+  }
+  await sleep(250);
+};
 const click = async (x, y, button = 'left') => {
   await mouse('mouseMoved', x, y);
   await mouse('mousePressed', x, y, button, { left: 1, right: 2, middle: 4 }[button]);
@@ -1805,6 +1815,102 @@ try {
       JSON.stringify(fs.readFileSync(file, 'utf8')),
     );
     await shot('n2-closed');
+  } else if (phase === 'turnfiles') {
+    const inside = path.join(projectDir, 'plan.md');
+    const outside = path.join(otherDir, 'notes.md');
+    fs.writeFileSync(inside, 'inside the project\n');
+    fs.writeFileSync(outside, 'outside the project\n');
+    const sessionId = '3d1f7a52-8c4b-4e6d-a2f1-7b9c0d5e6f83';
+    const sessionsDir = path.join(isolatedClaudeDir, 'projects', projectDir.replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const write = (toolId, file) => [
+      {
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: toolId,
+              name: 'Write',
+              input: { file_path: file, content: fs.readFileSync(file, 'utf8') },
+            },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: toolId, content: `File created successfully at: ${file}` }],
+        },
+      },
+    ];
+    const uuidAt = (index) => `c3f2e9a4-8d3f-4e5c-8ab1-${String(index).padStart(12, '0')}`;
+    fs.writeFileSync(
+      path.join(sessionsDir, `${sessionId}.jsonl`),
+      `${[
+        { type: 'user', message: { role: 'user', content: 'Write two files' } },
+        ...write('toolu_inside', inside),
+        ...write('toolu_outside', outside),
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Both are written.' }] } },
+      ]
+        .map((entry, index) =>
+          JSON.stringify({
+            ...entry,
+            uuid: uuidAt(index),
+            parentUuid: index === 0 ? null : uuidAt(index - 1),
+            sessionId,
+            cwd: projectDir,
+            timestamp: new Date(Date.now() - 60_000 + index * 1000).toISOString(),
+            entrypoint: 'cli',
+            isSidechain: false,
+            userType: 'external',
+          }),
+        )
+        .join('\n')}\n`,
+    );
+    const { projectId } = await core.call('project.add', { rootPath: projectDir });
+    await core.call('project.activate', { projectId });
+    await core.call('conversation.import', { projectId, sessionId });
+    const chatTab = (await freshState()).projects.find((p) => p.id === projectId).activeTabId;
+    await waitFor('both changed files are listed', `document.querySelectorAll('.file-row').length === 2`, 15000);
+    await shot('t1-changed-files');
+    const rowOf = async (name) => {
+      const row = await evaluate(
+        `(() => { const r = [...document.querySelectorAll('.file-row')].find((x) => x.innerText.includes(${JSON.stringify(name)}))?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+      if (row === null) throw new Error(`no changed file ${name}`);
+      return row;
+    };
+    const unfolded = () => evaluate(`document.querySelectorAll('.file-row[aria-expanded=true]').length`);
+    const tabsNamed = async (name) =>
+      (await freshState()).projects.find((p) => p.id === projectId).tabs.filter((t) => t.name === name).length;
+    const plain = await rowOf('plan.md');
+    await click(plain.x, plain.y);
+    check('a click still unfolds the edits', (await unfolded()) === 1);
+    check('a click opens no tab', (await tabsNamed('plan.md')) === 0);
+    await click(plain.x, plain.y);
+    for (const [name, text] of [
+      ['plan.md', 'inside the project'],
+      ['notes.md', 'outside the project'],
+    ]) {
+      const row = await rowOf(name);
+      await ctrlClick(row.x, row.y);
+      await waitFor(
+        `Ctrl+click opens ${name} in nvim`,
+        `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes(${JSON.stringify(text)}) && r.innerText.includes(${JSON.stringify(name)}))`,
+        20000,
+      );
+      await shot(`t2-${name}`);
+      await core.call('tab.activate', { tabId: chatTab });
+      await waitFor('back to the chat', `document.querySelectorAll('.file-row').length === 2`, 8000);
+      check(`Ctrl+click on ${name} does not unfold it`, (await unfolded()) === 0);
+    }
+    const again = await rowOf('plan.md');
+    await ctrlClick(again.x, again.y);
+    await sleep(800);
+    check('a second Ctrl+click reuses the tab', (await tabsNamed('plan.md')) === 1);
   } else if (phase === 'explorer') {
     const run = (command) => execSync(command, { cwd: projectDir, stdio: 'pipe' }).toString();
     const files = {
