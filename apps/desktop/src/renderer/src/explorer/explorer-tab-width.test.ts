@@ -4,11 +4,11 @@ import {
   TREE_DEFAULT_WIDTH,
   TREE_MAX_WIDTH,
   TREE_MIN_WIDTH,
-  type WidthStorage,
   writeTreeWidth,
 } from './explorer-tab-width';
+import type { ValueStorage } from './local-value-storage';
 
-const memory = (initial: string | null): WidthStorage & { value: string | null } => {
+const memory = (initial: string | null): ValueStorage & { value: string | null } => {
   const storage = {
     value: initial,
     read: () => storage.value,

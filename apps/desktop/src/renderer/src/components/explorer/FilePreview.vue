@@ -106,6 +106,7 @@ defineExpose({
 <template>
   <section class="file-preview" :aria-label="`Preview of ${path}`">
     <header class="header">
+      <slot name="leading" />
       <img class="kind" :src="icon" alt="" width="16" height="16" />
       <span class="path" :title="path">{{ path }}</span>
       <span v-if="status !== null" class="status" :class="save.kind">{{ status }}</span>

@@ -3,6 +3,7 @@ import type { PaneId, RelativePath } from '@mipa/protocol';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useCore } from '../../core/connection';
 import { paneLocation } from '../../core/selectors';
+import { createTreeVisibility, localTreeVisibilityStorage } from '../../explorer/explorer-tab-tree';
 import { localWidthStorage, readTreeWidth, writeTreeWidth } from '../../explorer/explorer-tab-width';
 import { entryKind } from '../../explorer/explorer-tree';
 import { useFileExplorer } from '../../explorer/file-explorer';
@@ -73,6 +74,20 @@ watch(
 );
 showSelection(view.value?.selected.value ?? null);
 
+const visibility = createTreeVisibility(localTreeVisibilityStorage, shownFile.value !== null);
+const treeShown = visibility.shown;
+const toggleTitle = computed(() => (treeShown.value ? 'Hide the file tree' : 'Show the file tree'));
+
+const toggleTree = async (): Promise<void> => {
+  visibility.toggle();
+  await nextTick();
+  if (treeShown.value) {
+    tree.value?.focusTree();
+  } else {
+    preview.value?.focus();
+  }
+};
+
 onBeforeUnmount(() => {
   if (previewTimer !== null) {
     clearTimeout(previewTimer);
@@ -81,6 +96,7 @@ onBeforeUnmount(() => {
 
 const openFile = async (path: RelativePath): Promise<void> => {
   shownFile.value = path;
+  visibility.fileOpened();
   await nextTick();
   preview.value?.focus();
 };
@@ -117,22 +133,26 @@ const startResize = (event: PointerEvent): void => {
   });
 };
 
-const focusTree = (): void => {
+const focusPane = (): void => {
   if (props.active && root.value !== null && !root.value.contains(document.activeElement)) {
-    tree.value?.focusTree();
+    if (treeShown.value) {
+      tree.value?.focusTree();
+    } else {
+      preview.value?.focus();
+    }
   }
 };
 
-onMounted(() => void nextTick(focusTree));
+onMounted(() => void nextTick(focusPane));
 watch(
   () => props.active,
-  () => void nextTick(focusTree),
+  () => void nextTick(focusPane),
 );
 </script>
 
 <template>
   <div ref="root" class="explorer-pane">
-    <aside v-if="project !== null && view !== null" class="side" :style="{ width: `${width}px` }">
+    <aside v-if="project !== null && view !== null && treeShown" class="side" :style="{ width: `${width}px` }">
       <header class="header">
         <span class="title" :title="project.rootPath">{{ project.name }}</span>
         <button
@@ -166,7 +186,21 @@ watch(
         :key="shownFile"
         :project="project"
         :path="shownFile"
-      />
+      >
+        <template #leading>
+          <button
+            type="button"
+            class="icon-button tree-toggle"
+            :class="{ on: treeShown }"
+            :title="toggleTitle"
+            :aria-label="toggleTitle"
+            :aria-pressed="treeShown"
+            @click="toggleTree"
+          >
+            <AppIcon name="panelLeft" :size="15" />
+          </button>
+        </template>
+      </FilePreview>
       <p v-else class="empty">Select a file to see it here.</p>
     </main>
   </div>
@@ -213,6 +247,15 @@ watch(
   color: var(--fg-dim);
   background: transparent;
   cursor: default;
+}
+
+.tree-toggle {
+  flex: none;
+  margin-left: -6px;
+}
+
+.tree-toggle.on {
+  color: var(--fg);
 }
 
 .resize-handle {

@@ -2139,6 +2139,41 @@ try {
         .tabs.every((t) => panesOf(t.root).every((p) => p.content.kind !== 'terminal')),
     );
     await shot('t5-from-column');
+
+    const paneTreeShown = `document.querySelector('.explorer-pane [role=tree]') !== null`;
+    const toggleTree = async () => {
+      const button = await rectOf('.explorer-pane .tree-toggle');
+      await click(button.cx, button.cy);
+    };
+    await toggleTree();
+    await waitFor(
+      'the button hides the tree and focuses the file',
+      `!(${paneTreeShown}) && ${showsFocused('value = 2')}`,
+      8000,
+    );
+    await shot('t6-tree-hidden');
+    await clickColumnRow('util.ts');
+    await waitFor(
+      'a click in the column changes the file and leaves the tree hidden',
+      `!(${paneTreeShown}) && ${showsFocused('util = true')}`,
+      8000,
+    );
+    const hiddenTab = (await freshState()).projects
+      .find((p) => p.id === projectId)
+      .tabs.find((t) => panesOf(t.root).some((p) => p.content.kind === 'explorer'));
+    await core.call('tab.close', { tabId: hiddenTab.id });
+    await waitFor('the Files tab is closed again', `document.querySelector('.explorer-pane') === null`, 8000);
+    await chord({ key: 'E', code: 'KeyE', alt: true, shift: true });
+    await waitFor('a Files tab without a file shows the tree', paneTreeShown, 8000);
+    await clickColumnRow('main.ts');
+    await waitFor('opening a file hides the tree again', `!(${paneTreeShown}) && ${showsFocused('value = 2')}`, 8000);
+    await toggleTree();
+    await waitFor(
+      'the button shows the tree, focused',
+      `document.querySelector('.explorer-pane .side')?.contains(document.activeElement) === true`,
+      8000,
+    );
+    await shot('t7-tree-shown');
   } else if (phase === 'reminder') {
     const MESSAGE =
       '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';

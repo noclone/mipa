@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FILE_SEARCH_LIMIT, type Project, type RelativePath } from '@mipa/protocol';
-import { computed, nextTick, useId, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onMounted, useId, useTemplateRef, watch } from 'vue';
 import { searchRows, type TreeKey, type TreeRow, treeKeyAction, treeRows } from '../../explorer/explorer-tree';
 import type { ExplorerView } from '../../explorer/file-explorer';
 import { entryIconUrl } from '../../explorer/file-icon-urls';
@@ -41,6 +41,10 @@ const rowId = (index: number): string => `${idPrefix}-row-${index}`;
 const rowIcon = (row: TreeRow): string => entryIconUrl(entryIcon(row.name, row.kind, row.ignored));
 const guideLeft = (level: number): string => `${ROW_START + level * INDENT + INDENT / 2}px`;
 const activeIndex = computed(() => rows.value.findIndex((row) => row.path === selected.value));
+
+const scrollToRow = (index: number): void => {
+  tree.value?.querySelector(`[id="${rowId(index)}"]`)?.scrollIntoView({ block: 'nearest' });
+};
 
 const select = (path: RelativePath | null): void => {
   props.view.select(path);
@@ -168,8 +172,9 @@ watch(activeIndex, async (index) => {
     return;
   }
   await nextTick();
-  tree.value?.querySelector(`[id="${rowId(index)}"]`)?.scrollIntoView({ block: 'nearest' });
+  scrollToRow(index);
 });
+onMounted(() => scrollToRow(activeIndex.value));
 
 defineExpose({ focusTree, focusFilter });
 </script>
