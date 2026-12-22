@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findCounter, firstFromTop, stepIndex, textMatches } from './chat-find';
+import { findCounter, firstFromTop, stepIndex, textMatches } from './text-find';
 
 describe('textMatches', () => {
   it('finds every occurrence, ignoring case, without overlaps', () => {

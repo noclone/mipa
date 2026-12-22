@@ -2247,6 +2247,35 @@ try {
       8000,
     );
     await shot('t9-markdown-preview');
+    const findInput = `document.querySelector('.explorer-pane .find-bar input')`;
+    const findCount = (text) =>
+      `document.querySelector('.explorer-pane .find-bar .counter')?.innerText === ${JSON.stringify(text)}`;
+    const previewTop = () => evaluate(`document.querySelector('.explorer-pane .markdown-file').scrollTop`);
+    await chord({ key: 'f', code: 'KeyF', ctrl: true });
+    await waitFor(
+      'Ctrl+F in the preview opens the find bar, with the focus',
+      `${findInput} !== null && document.activeElement === ${findInput}`,
+      4000,
+    );
+    await typeText('PARAGRAPH 5');
+    await waitFor('the matches of the preview are counted', findCount('1/11'), 4000);
+    await chord({ key: 'Enter', code: 'Enter' });
+    await waitFor('Enter moves to the next match', findCount('2/11'), 4000);
+    check('the current match is scrolled into view', (await previewTop()) > 100, String(await previewTop()));
+    check(
+      'the matches are highlighted',
+      await evaluate(
+        `CSS.highlights.get('chat-find-match')?.size === 10 && CSS.highlights.get('chat-find-active')?.size === 1`,
+      ),
+    );
+    await shot('t10-markdown-find');
+    await chord({ key: 'Escape', code: 'Escape' });
+    await waitFor(
+      'Esc closes the find bar and gives the focus back to the preview',
+      `${findInput} === null && document.activeElement?.classList.contains('markdown-file') === true && !CSS.highlights.has('chat-find-match')`,
+      4000,
+    );
+    await evaluate(`document.querySelector('.explorer-pane .markdown-file').scrollTop = 0`);
     fs.writeFileSync(notesFile, notes('Changed'));
     await waitFor('the preview follows a change on disk', heading('Changed'), 8000);
     const previewScroll = () => evaluate(`document.querySelector('.explorer-pane .markdown-file')?.scrollTop ?? null`);

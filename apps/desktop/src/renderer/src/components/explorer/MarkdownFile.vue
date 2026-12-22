@@ -1,11 +1,31 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from 'vue';
 import MarkdownText from '../conversation/MarkdownText.vue';
+import TextFindBar from '../TextFindBar.vue';
 
 const props = defineProps<{ text: string; scrollTop: number }>();
 const emit = defineEmits<{ leave: [scrollTop: number] }>();
 
 const root = useTemplateRef<HTMLDivElement>('root');
+const findBar = useTemplateRef<InstanceType<typeof TextFindBar>>('findBar');
+const findOwner = `markdown-file-${useId()}`;
+const finding = ref(false);
+
+const focus = (): void => root.value?.focus();
+
+const onKeydown = async (event: KeyboardEvent): Promise<void> => {
+  if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    finding.value = true;
+    await nextTick();
+    findBar.value?.focus();
+  }
+};
+
+const closeFind = (): void => {
+  finding.value = false;
+  focus();
+};
 
 onMounted(() => {
   if (root.value !== null) {
@@ -19,18 +39,33 @@ onBeforeUnmount(() => {
   }
 });
 
-defineExpose({
-  focus: (): void => root.value?.focus(),
-});
+defineExpose({ focus });
 </script>
 
 <template>
-  <div ref="root" class="markdown-file" tabindex="-1" data-local-keys>
-    <MarkdownText class="content" :text="text" document />
+  <div class="markdown-view">
+    <TextFindBar
+      v-if="finding"
+      ref="findBar"
+      :owner="findOwner"
+      placeholder="Find in preview"
+      :root="root"
+      :scroller="root"
+      @close="closeFind"
+    />
+    <div ref="root" class="markdown-file" role="document" tabindex="-1" data-local-keys @keydown="onKeydown">
+      <MarkdownText class="content" :text="text" document />
+    </div>
   </div>
 </template>
 
 <style scoped>
+.markdown-view {
+  --pane-overlay-right: 16px;
+
+  height: 100%;
+}
+
 .markdown-file {
   height: 100%;
   padding: 24px 32px 48px;

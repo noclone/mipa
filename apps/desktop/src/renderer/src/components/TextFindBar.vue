@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
-import { findCounter, findRanges, firstFromTop, stepIndex } from '../../conversation/chat-find';
-import { findHighlights } from '../../ui/find-highlights';
-import FindBar from '../FindBar.vue';
+import { findHighlights } from '../ui/find-highlights';
+import { findCounter, findRanges, firstFromTop, stepIndex } from '../ui/text-find';
+import FindBar from './FindBar.vue';
 
-const props = defineProps<{ owner: string; root: HTMLElement | null; scroller: HTMLElement | null }>();
+const props = defineProps<{
+  owner: string;
+  placeholder: string;
+  root: HTMLElement | null;
+  scroller: HTMLElement | null;
+}>();
 const emit = defineEmits<{ close: []; reveal: [] }>();
 
 const REFRESH_DELAY_MS = 150;
@@ -104,7 +109,7 @@ defineExpose({ focus });
   <FindBar
     ref="bar"
     v-model:query="query"
-    placeholder="Find in chat"
+    :placeholder="placeholder"
     :counter="counter"
     :can-step="matches.length > 0"
     @next="step(1)"

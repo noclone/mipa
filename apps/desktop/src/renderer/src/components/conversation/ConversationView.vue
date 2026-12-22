@@ -18,8 +18,8 @@ import { commandTarget, useCommands } from '../../keyboard/commands';
 import { useKeybindings } from '../../keyboard/keybindings';
 import { useUi } from '../../ui/ui-state';
 import { useWindowFocus } from '../../ui/window-focus';
+import TextFindBar from '../TextFindBar.vue';
 import BackgroundWaiting from './BackgroundWaiting.vue';
-import ChatFindBar from './ChatFindBar.vue';
 import ConversationItemView from './ConversationItemView.vue';
 import MessageComposer from './MessageComposer.vue';
 import MessageQueue from './MessageQueue.vue';
@@ -39,7 +39,7 @@ const host = useConversationHosts().acquire(props.conversationId);
 const scroller = useTemplateRef<HTMLDivElement>('scroller');
 const content = useTemplateRef<HTMLDivElement>('content');
 const composer = useTemplateRef<InstanceType<typeof MessageComposer>>('composer');
-const findBar = useTemplateRef<InstanceType<typeof ChatFindBar>>('findBar');
+const findBar = useTemplateRef<InstanceType<typeof TextFindBar>>('findBar');
 const finding = ref(false);
 
 const conversation = computed(() =>
@@ -287,10 +287,11 @@ watch(
 
 <template>
   <div class="conversation">
-    <ChatFindBar
+    <TextFindBar
       v-if="finding"
       ref="findBar"
       :owner="pane.id"
+      placeholder="Find in chat"
       :root="content"
       :scroller="scroller"
       @reveal="onUserScroll"
