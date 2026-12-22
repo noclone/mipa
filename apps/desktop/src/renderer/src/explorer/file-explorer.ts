@@ -10,6 +10,7 @@ import {
 } from '@mipa/protocol';
 import { type InjectionKey, inject, type Ref, ref, type ShallowRef, shallowRef, watch } from 'vue';
 import type { CoreConnection } from '../core/connection';
+import type { monaco } from '../diff/monaco';
 import { ancestorsOf, ROOT } from './explorer-tree';
 
 export interface FileSearchResult {
@@ -28,6 +29,8 @@ export interface ProjectFiles {
   refresh(): void;
 }
 
+export type EditorViewState = monaco.editor.ICodeEditorViewState;
+
 export interface ExplorerView {
   readonly files: ProjectFiles;
   readonly selected: Ref<RelativePath | null>;
@@ -39,6 +42,8 @@ export interface ExplorerView {
   readonly pendingOpen: Readonly<Ref<RelativePath | null>>;
   open(path: RelativePath): void;
   openHandled(): void;
+  editorState(path: RelativePath): EditorViewState | null;
+  keepEditorState(path: RelativePath, state: EditorViewState): void;
 }
 
 export type ExplorerViewOwner = { readonly kind: 'panel' } | { readonly kind: 'pane'; readonly paneId: PaneId };
@@ -177,6 +182,7 @@ class ExplorerViewState implements ExplorerView {
   readonly search = shallowRef<FileSearchResult | null>(null);
   readonly pendingOpen = ref<RelativePath | null>(null);
   readonly #core: CoreConnection;
+  readonly #editorStates = new Map<RelativePath, EditorViewState>();
   #searchTimer: ReturnType<typeof setTimeout> | null = null;
   #searchSerial = 0;
 
@@ -213,6 +219,14 @@ class ExplorerViewState implements ExplorerView {
 
   openHandled(): void {
     this.pendingOpen.value = null;
+  }
+
+  editorState(path: RelativePath): EditorViewState | null {
+    return this.#editorStates.get(path) ?? null;
+  }
+
+  keepEditorState(path: RelativePath, state: EditorViewState): void {
+    this.#editorStates.set(path, state);
   }
 
   searchAgain(): void {

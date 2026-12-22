@@ -2,9 +2,10 @@
 import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue';
 import { CODE_EDITOR_OPTIONS, installMonaco, monaco } from '../../diff/monaco';
 import type { EditorPort } from '../../explorer/file-document';
+import type { EditorViewState } from '../../explorer/file-explorer';
 
-const props = defineProps<{ path: string; text: string }>();
-const emit = defineEmits<{ ready: [port: EditorPort]; change: []; save: []; blur: [] }>();
+const props = defineProps<{ path: string; text: string; viewState: EditorViewState | null }>();
+const emit = defineEmits<{ ready: [port: EditorPort]; change: []; save: []; blur: []; leave: [state: EditorViewState] }>();
 
 const host = useTemplateRef<HTMLDivElement>('host');
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
@@ -47,6 +48,9 @@ onMounted(() => {
     renderLineHighlight: 'line',
     overviewRulerLanes: 2,
   });
+  if (props.viewState !== null) {
+    editor.restoreViewState(props.viewState);
+  }
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => emit('save'));
   const opened = model;
   subscriptions.push(
@@ -61,6 +65,10 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  const state = editor?.saveViewState() ?? null;
+  if (state !== null) {
+    emit('leave', state);
+  }
   for (const subscription of subscriptions) {
     subscription.dispose();
   }

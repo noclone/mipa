@@ -2174,6 +2174,50 @@ try {
       8000,
     );
     await shot('t7-tree-shown');
+
+    fs.writeFileSync(
+      path.join(projectDir, 'src', 'long.ts'),
+      Array.from({ length: 300 }, (_, i) => `export const line${i + 1} = ${i + 1};\n`).join(''),
+    );
+    await waitFor(
+      'the new file shows in the tree',
+      `[...document.querySelectorAll('.explorer-pane [role=treeitem]')].some((r) => r.innerText.trim() === 'long.ts')`,
+      8000,
+    );
+    await clickRow('long.ts');
+    await waitFor(
+      'the long file shows from its top',
+      `[...document.querySelectorAll('.explorer-pane .line-numbers')].some((n) => n.innerText.trim() === '1') && document.querySelector('.explorer-pane .view-lines').innerText.includes('line1')`,
+      8000,
+    );
+    const firstLine = () =>
+      evaluate(
+        `(() => { const numbers = [...document.querySelectorAll('.explorer-pane .line-numbers')].map((n) => Number(n.innerText)).filter((n) => n > 0); return numbers.length > 0 ? Math.min(...numbers) : null; })()`,
+      );
+    const longShown = `/line\\d+/.test(document.querySelector('.explorer-pane .view-lines')?.innerText ?? '')`;
+    const body = await rectOf('.explorer-pane .monaco-file');
+    for (let turn = 0; turn < 30; turn += 1) {
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: body.cx, y: body.cy, deltaX: 0, deltaY: 120 });
+    }
+    await sleep(600);
+    const scrolledTo = await firstLine();
+    check('the wheel scrolls the file', scrolledTo > 50, String(scrolledTo));
+    const projectTabs = (await freshState()).projects.find((p) => p.id === projectId).tabs;
+    const filesIndex = projectTabs.findIndex((t) => panesOf(t.root).some((p) => p.content.kind === 'explorer'));
+    const awayIndex = projectTabs.findIndex((_, index) => index !== filesIndex);
+    const digit = (index) => chord({ key: String(index + 1), code: `Digit${index + 1}`, alt: true });
+    await digit(awayIndex);
+    await waitFor('Alt+digit leaves the Files tab', `document.querySelector('.explorer-pane') === null`, 8000);
+    await digit(filesIndex);
+    await waitFor('Alt+digit comes back to the file', longShown, 8000);
+    await sleep(400);
+    check('the scroll is kept across a tab switch', (await firstLine()) === scrolledTo, String(await firstLine()));
+    await shot('t8-scroll-kept');
+    await clickRow('main.ts');
+    await clickRow('long.ts');
+    await waitFor('the long file shows again', longShown, 8000);
+    await sleep(400);
+    check('the scroll is kept across a change of file', (await firstLine()) === scrolledTo, String(await firstLine()));
   } else if (phase === 'reminder') {
     const MESSAGE =
       '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';

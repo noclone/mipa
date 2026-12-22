@@ -181,11 +181,12 @@ watch(
     </aside>
     <main class="main">
       <FilePreview
-        v-if="project !== null && shownFile !== null"
+        v-if="project !== null && view !== null && shownFile !== null"
         ref="preview"
         :key="shownFile"
         :project="project"
         :path="shownFile"
+        :view="view"
       >
         <template #leading>
           <button

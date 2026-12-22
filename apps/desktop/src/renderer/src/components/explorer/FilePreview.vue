@@ -4,7 +4,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, useTemplateR
 import { useCore } from '../../core/connection';
 import { useFileActions } from '../../explorer/file-actions';
 import { createFileDocument, type EditorPort, type SaveState } from '../../explorer/file-document';
-import { useFileExplorer } from '../../explorer/file-explorer';
+import { type ExplorerView, useFileExplorer } from '../../explorer/file-explorer';
 import { entryIconUrl } from '../../explorer/file-icon-urls';
 import { entryIcon } from '../../explorer/file-icons';
 import { useToasts } from '../../ui/toasts';
@@ -12,7 +12,7 @@ import type MonacoFileComponent from './MonacoFile.vue';
 
 const MonacoFile = defineAsyncComponent(() => import('./MonacoFile.vue'));
 
-const props = defineProps<{ project: Project; path: RelativePath }>();
+const props = defineProps<{ project: Project; path: RelativePath; view: ExplorerView }>();
 
 const core = useCore();
 const explorer = useFileExplorer();
@@ -133,10 +133,12 @@ defineExpose({
         ref="editor"
         :path="path"
         :text="load.content.text"
+        :view-state="view.editorState(path)"
         @ready="onReady"
         @change="document.edited()"
         @save="document.flush()"
         @blur="document.flush()"
+        @leave="view.keepEditorState(path, $event)"
       />
       <div v-else-if="load.content.kind === 'image'" class="image">
         <img :src="`data:${load.content.mediaType};base64,${load.content.data}`" :alt="name" />

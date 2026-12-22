@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref, shallowRef } from 'vue';
 import type { CoreConnection } from '../core/connection';
 import { treeRows } from './explorer-tree';
-import { createFileExplorer, type ExplorerViewOwner, type FileExplorer } from './file-explorer';
+import { createFileExplorer, type EditorViewState, type ExplorerViewOwner, type FileExplorer } from './file-explorer';
 
 const PROJECT = 'project-1' as ProjectId;
 const PANEL: ExplorerViewOwner = { kind: 'panel' };
@@ -309,6 +309,17 @@ describe('createFileExplorer', () => {
     stopOther();
     await settle();
     expect(watched(core)).toEqual({ projectId: PROJECT, paths: [''], files: [] });
+  });
+
+  it('keeps the editor position of each file of a tab until its pane is closed', async () => {
+    explorer.attach(PROJECT);
+    const scrolled = { viewState: { scrollLeft: 0 } } as EditorViewState;
+    explorer.view(PROJECT, PANE).keepEditorState('src/main.ts', scrolled);
+    expect(explorer.view(PROJECT, PANE).editorState('src/main.ts')).toBe(scrolled);
+    expect(explorer.view(PROJECT, PANE).editorState('README.md')).toBeNull();
+    core.workspace.value = workspaceWith([PROJECT]);
+    await settle();
+    expect(explorer.view(PROJECT, PANE).editorState('src/main.ts')).toBeNull();
   });
 
   it('forgets the view of a tab once its pane is closed', async () => {
