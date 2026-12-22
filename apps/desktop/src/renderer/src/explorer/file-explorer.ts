@@ -4,6 +4,7 @@ import {
   layoutPanes,
   type PaneId,
   type ProjectId,
+  parentRelativePath,
   type RelativePath,
   type WorkspaceState,
 } from '@mipa/protocol';
@@ -35,6 +36,9 @@ export interface ExplorerView {
   select(path: RelativePath | null): void;
   setQuery(query: string): void;
   reveal(path: RelativePath): void;
+  readonly pendingOpen: Readonly<Ref<RelativePath | null>>;
+  open(path: RelativePath): void;
+  openHandled(): void;
 }
 
 export type ExplorerViewOwner = { readonly kind: 'panel' } | { readonly kind: 'pane'; readonly paneId: PaneId };
@@ -171,6 +175,7 @@ class ExplorerViewState implements ExplorerView {
   readonly selected = ref<RelativePath | null>(null);
   readonly query = ref('');
   readonly search = shallowRef<FileSearchResult | null>(null);
+  readonly pendingOpen = ref<RelativePath | null>(null);
   readonly #core: CoreConnection;
   #searchTimer: ReturnType<typeof setTimeout> | null = null;
   #searchSerial = 0;
@@ -194,6 +199,20 @@ class ExplorerViewState implements ExplorerView {
     this.files.openTo(path);
     this.selected.value = path;
     this.setQuery('');
+  }
+
+  open(path: RelativePath): void {
+    const directory = parentRelativePath(path);
+    if (directory !== ROOT) {
+      this.files.openTo(directory);
+    }
+    this.selected.value = path;
+    this.setQuery('');
+    this.pendingOpen.value = path;
+  }
+
+  openHandled(): void {
+    this.pendingOpen.value = null;
   }
 
   searchAgain(): void {

@@ -74,7 +74,7 @@ const onReady = (port: EditorPort): void => {
 };
 
 const openInNvim = (): void => {
-  void document.flush().then(() => actions.edit(props.project, path));
+  void document.flush().then(() => actions.editInNvim(props.project, path));
 };
 
 onBeforeUnmount(() => {

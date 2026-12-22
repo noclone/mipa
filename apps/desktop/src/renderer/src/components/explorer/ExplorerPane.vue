@@ -85,6 +85,17 @@ const openFile = async (path: RelativePath): Promise<void> => {
   preview.value?.focus();
 };
 
+watch(
+  () => view.value?.pendingOpen.value ?? null,
+  (path) => {
+    if (path !== null) {
+      view.value?.openHandled();
+      void openFile(path);
+    }
+  },
+  { immediate: true },
+);
+
 const treeWidth = ref(readTreeWidth(localWidthStorage));
 const draggedWidth = ref<number | null>(null);
 const width = computed(() => draggedWidth.value ?? treeWidth.value);

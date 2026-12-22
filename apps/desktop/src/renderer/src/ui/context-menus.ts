@@ -185,7 +185,7 @@ export const useContextMenus = (): ContextMenus => {
       open(event, [
         ...(kind === 'file'
           ? [
-              action('Open in nvim', () => files.edit(project, path)),
+              action('Open in nvim', () => files.editInNvim(project, path)),
               action('Open with the system app', () => files.open(project.rootPath, path)),
               'separator' as const,
             ]

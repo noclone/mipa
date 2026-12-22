@@ -231,6 +231,25 @@ describe('createFileExplorer', () => {
     expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src', 'src/lib'], files: [] });
   });
 
+  it('opens a file in a tab: clears the search, opens the way to it, selects it and asks for its editor once', async () => {
+    vi.useFakeTimers();
+    explorer.attach(PROJECT);
+    const view = explorer.view(PROJECT, PANE);
+    view.setQuery('util');
+    await vi.runAllTimersAsync();
+    view.open('src/lib/util.ts');
+    await vi.runAllTimersAsync();
+    expect(view.search.value).toBeNull();
+    expect(view.selected.value).toBe('src/lib/util.ts');
+    expect(outline(explorer)).toContain('src/lib/util.ts');
+    expect(watched(core)).toEqual({ projectId: PROJECT, paths: ['', 'src', 'src/lib'], files: [] });
+    expect(view.pendingOpen.value).toBe('src/lib/util.ts');
+    view.openHandled();
+    expect(view.pendingOpen.value).toBeNull();
+    view.open('README.md');
+    expect(view.files.expanded.value.has('')).toBe(false);
+  });
+
   it('reloads and watches again after a reconnection, and forgets removed projects', async () => {
     explorer.attach(PROJECT);
     await settle();

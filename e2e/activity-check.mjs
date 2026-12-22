@@ -1778,15 +1778,16 @@ try {
     const { projectId } = await core.call('project.add', { rootPath: projectDir });
     await core.call('project.activate', { projectId });
     await sleep(1000);
-    const clickRow = async () => {
+    const openRowInNvim = async () => {
       const row = await evaluate(
         `(() => { const r = [...document.querySelectorAll('[role=treeitem]')].find((x) => x.innerText.trim() === 'note.md')?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
       );
-      await click(row.x, row.y);
+      await click(row.x, row.y, 'right');
+      await clickMenuItem('Open in nvim');
     };
     const noteTabs = async () =>
       (await freshState()).projects.find((p) => p.id === projectId).tabs.filter((t) => t.name === 'note.md');
-    await clickRow();
+    await openRowInNvim();
     await waitFor(
       'nvim tab opened',
       `[...document.querySelectorAll('.tab')].some((t) => t.innerText.includes('note.md'))`,
@@ -1798,9 +1799,9 @@ try {
       20000,
     );
     await shot('n1-nvim');
-    await clickRow();
+    await openRowInNvim();
     await sleep(800);
-    check('a second click reuses the tab', (await noteTabs()).length === 1, String((await noteTabs()).length));
+    check('Open in nvim again reuses the tab', (await noteTabs()).length === 1, String((await noteTabs()).length));
     const tab = (await noteTabs())[0];
     const terminalId = panesOf(tab.root)[0].content.terminalId;
     await core.call('terminal.input', { terminalId, data: 'Goworld\u001b:wq\r' });
@@ -1891,26 +1892,25 @@ try {
     check('a click still unfolds the edits', (await unfolded()) === 1);
     check('a click opens no tab', (await tabsNamed('plan.md')) === 0);
     await click(plain.x, plain.y);
-    for (const [name, text] of [
-      ['plan.md', 'inside the project'],
-      ['notes.md', 'outside the project'],
+    const inFilesTab = `[...document.querySelectorAll('.explorer-pane .monaco-file .view-lines')].some((r) => r.innerText.replaceAll('\\u00a0', ' ').includes('inside the project'))`;
+    const inNvim = `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes('outside the project') && r.innerText.includes('notes.md'))`;
+    for (const [name, place, shown] of [
+      ['plan.md', 'the Files tab', inFilesTab],
+      ['notes.md', 'nvim', inNvim],
     ]) {
       const row = await rowOf(name);
       await ctrlClick(row.x, row.y);
-      await waitFor(
-        `Ctrl+click opens ${name} in nvim`,
-        `[...document.querySelectorAll('.xterm-rows')].some((r) => r.innerText.includes(${JSON.stringify(text)}) && r.innerText.includes(${JSON.stringify(name)}))`,
-        20000,
-      );
+      await waitFor(`Ctrl+click opens ${name} in ${place}`, shown, 20000);
       await shot(`t2-${name}`);
       await core.call('tab.activate', { tabId: chatTab });
       await waitFor('back to the chat', `document.querySelectorAll('.file-row').length === 2`, 8000);
       check(`Ctrl+click on ${name} does not unfold it`, (await unfolded()) === 0);
     }
-    const again = await rowOf('plan.md');
+    const again = await rowOf('notes.md');
     await ctrlClick(again.x, again.y);
     await sleep(800);
-    check('a second Ctrl+click reuses the tab', (await tabsNamed('plan.md')) === 1);
+    check('a second Ctrl+click reuses the nvim tab', (await tabsNamed('notes.md')) === 1);
+    check('a file of the project opens no nvim tab', (await tabsNamed('plan.md')) === 0);
   } else if (phase === 'explorer') {
     const run = (command) => execSync(command, { cwd: projectDir, stdio: 'pipe' }).toString();
     const files = {
@@ -2100,6 +2100,45 @@ try {
       tabs.filter((t) => panesOf(t.root).some((p) => p.content.kind === 'explorer')).length === 1,
     );
     await shot('t4-markdown');
+
+    const columnRow = (name) =>
+      evaluate(
+        `(() => { const r = [...document.querySelectorAll('.file-explorer [role=treeitem]')].find((x) => x.innerText.trim() === ${JSON.stringify(name)})?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`,
+      );
+    const clickColumnRow = async (name) => {
+      const row = await columnRow(name);
+      await click(row.x, row.y);
+    };
+    const showsFocused = (text) =>
+      `(() => { const pane = document.querySelector('.explorer-pane'); const editor = pane?.querySelector('.monaco-file'); return (editor?.querySelector('.view-lines')?.innerText ?? '').replaceAll('\\u00a0', ' ').includes(${JSON.stringify(text)}) && editor.contains(document.activeElement); })()`;
+    await clickColumnRow('util.ts');
+    await waitFor(
+      'a click in the column shows the file in the open Files tab, with the focus',
+      showsFocused('util = true'),
+      8000,
+    );
+    check(
+      'the tree of the tab selects the file',
+      (await evaluate(`document.querySelector('.explorer-pane .row.selected')?.innerText.trim()`)) === 'util.ts',
+    );
+    const filesTab = (await freshState()).projects
+      .find((p) => p.id === projectId)
+      .tabs.find((t) => panesOf(t.root).some((p) => p.content.kind === 'explorer'));
+    await core.call('tab.close', { tabId: filesTab.id });
+    await waitFor('the Files tab is closed', `document.querySelector('.explorer-pane') === null`, 8000);
+    await clickColumnRow('main.ts');
+    await waitFor(
+      'a click in the column opens the Files tab on the file, with the focus',
+      showsFocused('value = 2'),
+      15000,
+    );
+    check(
+      'a click in the column starts no nvim',
+      (await freshState()).projects
+        .find((p) => p.id === projectId)
+        .tabs.every((t) => panesOf(t.root).every((p) => p.content.kind !== 'terminal')),
+    );
+    await shot('t5-from-column');
   } else if (phase === 'reminder') {
     const MESSAGE =
       '2 notes for project:\n  try the reminder card\n  check the dismiss button\n1 item to review (/review).';

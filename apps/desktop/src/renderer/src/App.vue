@@ -20,6 +20,7 @@ import { createTerminalHosts, TerminalHostsKey } from './core/terminal-hosts';
 import { createExplorerPanel, ExplorerPanelKey, localPanelStorage } from './explorer/explorer-panel';
 import { createFileActions, FileActionsKey } from './explorer/file-actions';
 import { createFileExplorer, FileExplorerKey } from './explorer/file-explorer';
+import { createFilesTabOpener } from './explorer/files-tab';
 import { createNvimOpener } from './explorer/nvim';
 import { createGitStore, GitStoreKey } from './git/git-store';
 import { createGraphStore, GraphStoreKey } from './git/graph-store';
@@ -57,7 +58,10 @@ const explorerPanel = createExplorerPanel(localPanelStorage);
 const collapsedSections = createCollapsedSections(localCollapsedStorage);
 const fileExplorer = createFileExplorer(core);
 onBeforeUnmount(fileExplorer.dispose);
-const fileActions = createFileActions(window.mipa.files, navigator.clipboard, createNvimOpener(core));
+const fileActions = createFileActions(window.mipa.files, navigator.clipboard, {
+  filesTab: createFilesTabOpener(core, fileExplorer),
+  nvim: createNvimOpener(core),
+});
 const worktreeActions = createWorktreeActions({ core, ui, toasts });
 onBeforeUnmount(
   core.onWorktreesForgotten((names) => toasts.show({ kind: 'warning', ...forgottenToast(names), durationMs: 10_000 })),

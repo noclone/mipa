@@ -36,10 +36,11 @@ const toggle = (set: Set<string>, key: string): void => {
 const openInEditor = async (path: string): Promise<void> => {
   const state = core.workspace.value;
   const conversation = state === null ? null : conversationById(state, props.conversationId);
-  if (conversation === null) {
+  const project = state?.projects.find((candidate) => candidate.id === conversation?.projectId);
+  if (project === undefined) {
     return;
   }
-  const failure = await actions.editAbsolute(conversation.projectId, path);
+  const failure = await actions.editAbsolute(project, path);
   if (failure !== null) {
     toasts.show({ kind: 'error', title: `Could not open ${splitPath(path, props.cwd).name}`, description: failure });
   }
