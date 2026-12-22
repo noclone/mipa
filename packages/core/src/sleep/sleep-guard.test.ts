@@ -21,6 +21,7 @@ const status = (change: Partial<ConversationStatus>): ConversationStatus => ({
   tokens: null,
   background: [],
   remoteControl: null,
+  compactingSince: null,
   ...change,
 });
 

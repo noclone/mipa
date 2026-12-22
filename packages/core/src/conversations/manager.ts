@@ -213,6 +213,7 @@ const IDLE: ConversationStatus = {
   tokens: null,
   background: [],
   remoteControl: null,
+  compactingSince: null,
 };
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -246,7 +247,8 @@ const sameStatus = (left: ConversationStatus, right: ConversationStatus): boolea
   JSON.stringify(left.tokens) === JSON.stringify(right.tokens) &&
   JSON.stringify(left.background) === JSON.stringify(right.background) &&
   left.remoteControl?.state === right.remoteControl?.state &&
-  left.remoteControl?.error === right.remoteControl?.error;
+  left.remoteControl?.error === right.remoteControl?.error &&
+  left.compactingSince === right.compactingSince;
 
 const conversationExists = (state: WorkspaceState, conversationId: ConversationId): boolean =>
   state.conversations.some((conversation) => conversation.id === conversationId);
@@ -268,6 +270,7 @@ const DETACHED_LISTENER: ProviderListener = {
   rateLimit: () => undefined,
   reminder: () => undefined,
   suggestion: () => undefined,
+  compacting: () => undefined,
   closed: () => undefined,
 };
 
@@ -1626,6 +1629,11 @@ export class ConversationManager implements ConversationService {
           this.#setStatus(runtime, { suggestion: text });
         }
       },
+      compacting: (active) => {
+        if (isCurrent()) {
+          this.#setStatus(runtime, { compactingSince: active ? this.#options.now() : null });
+        }
+      },
       backgroundTasks: (tasks) => {
         if (isCurrent()) {
           this.#options.interruptions?.background(
@@ -1656,7 +1664,13 @@ export class ConversationManager implements ConversationService {
         if (error !== null && !handle.closing && handle.prompted) {
           this.#notice(runtime, 'error', `The agent stopped: ${error}`);
         }
-        this.#setStatus(runtime, { ...runtime.status, activity: 'idle', tokens: null, background: [] });
+        this.#setStatus(runtime, {
+          ...runtime.status,
+          activity: 'idle',
+          tokens: null,
+          background: [],
+          compactingSince: null,
+        });
         this.#releaseIfUnused(runtime);
         if (handle.closing) {
           this.#warm(runtime.id);

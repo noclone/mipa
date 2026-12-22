@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { AgentTool } from './agent-tools';
 import { agentSettingsOf, contextUsageOf } from './claude-agent-settings';
 import { ClaudeBackground } from './claude-background';
+import { ClaudeCompaction } from './claude-compaction';
 import {
   claudeConfigDir,
   fullHistoryStore,
@@ -363,6 +364,7 @@ export class ClaudeProvider implements AgentProvider {
       source: 'live',
       newId: this.#options.newId,
     });
+    const compaction = new ClaudeCompaction(listener, this.#options.newId);
     const background = new ClaudeBackground(transcript, listener, () => (this.#options.now ?? Date.now)());
     const canUseTool: CanUseTool = async (toolName, input, extra) => {
       options.mirror?.permission({
@@ -467,6 +469,7 @@ export class ClaudeProvider implements AgentProvider {
     const run = async (): Promise<void> => {
       for await (const message of session) {
         options.mirror?.message(message);
+        compaction.consume(message, interrupting);
         if (background.consume(message)) {
           continue;
         }

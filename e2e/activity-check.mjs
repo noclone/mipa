@@ -3171,6 +3171,29 @@ try {
     console.log('INFO footer', JSON.stringify(footer));
     check('the finished turn shows its tokens', /tokens/.test(String(footer)));
     await shot('w3-finished');
+  } else if (phase === 'compact') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'compact' });
+    await core.call('project.activate', { projectId });
+    await sleep(800);
+    const opened = (await freshState()).projects.find((p) => p.id === projectId);
+    const paneId = panesOf(activeTabOf(opened).root)[0].id;
+    const { conversationId } = await core.call('pane.openConversation', { paneId, conversationId: null });
+    await core.call('conversation.setModel', { conversationId, model: 'haiku' });
+    await waitFor('composer shown', `document.querySelector('.composer .input') !== null`, 15000);
+    await sendPrompt('Reply with the single word: banana');
+    await waitIdle('the first answer is done');
+    await sendPrompt('/compact');
+    const row = await waitFor(
+      'the row says the conversation is being compacted, with the elapsed time',
+      `(() => { const t = document.querySelector('.running .working')?.innerText ?? ''; return /Compacting conversation…\\s+\\d+s/.test(t) ? t : null; })()`,
+      30000,
+    );
+    console.log('INFO compacting row', JSON.stringify(row));
+    await shot('k1-compacting');
+    await waitIdle('the compaction is done');
+    check('the compacting row is gone', await evaluate(`document.querySelector('.running') === null`));
+    check('the chat shows the compaction', await evaluate(`document.querySelector('.compaction') !== null`));
+    await shot('k2-compacted');
   } else if (phase === 'queue') {
     const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'queue' });
     await core.call('project.activate', { projectId });

@@ -156,6 +156,7 @@ interface Recorded {
   readonly rateLimits: RateLimitWindow[];
   readonly reminders: string[];
   readonly suggestions: string[];
+  readonly compacting: boolean[];
   resets: number;
   autoTurns: number;
   closed: string | null | undefined;
@@ -179,6 +180,7 @@ const recordingListener = (
     rateLimits: [],
     reminders: [],
     suggestions: [],
+    compacting: [],
     resets: 0,
     autoTurns: 0,
     closed: undefined,
@@ -206,6 +208,7 @@ const recordingListener = (
       rateLimit: (window) => recorded.rateLimits.push(window),
       reminder: (text) => recorded.reminders.push(text),
       suggestion: (text) => recorded.suggestions.push(text),
+      compacting: (active) => recorded.compacting.push(active),
       reset: () => {
         recorded.resets += 1;
       },
@@ -749,6 +752,20 @@ describe('ClaudeProvider', () => {
     output.push(hook('PreToolUse', JSON.stringify({ systemMessage: 'tool' })));
     await settle();
     expect(recorded.reminders).toEqual(['4 items to review (/review).']);
+  });
+
+  it('tells when Claude Code compacts the conversation', async () => {
+    const { provider, queries } = setup();
+    const { recorded, listener } = recordingListener();
+    provider.open(sessionOptions, listener).prompt(hello, MESSAGE_ID, 'turn');
+    await settle();
+    const output = lastQuery(queries).output;
+    output.push({ type: 'system', subtype: 'status', status: 'compacting' });
+    await settle();
+    expect(recorded.compacting).toEqual([true]);
+    output.push({ type: 'system', subtype: 'status', status: null, compact_result: 'success' });
+    await settle();
+    expect(recorded.compacting).toEqual([true, false]);
   });
 
   it('passes on the prompt suggested after a turn, and skips empty ones', async () => {

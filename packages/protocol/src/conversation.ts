@@ -291,6 +291,7 @@ export const ConversationStatus = z.object({
   tokens: TokenUsage.nullable(),
   background: z.array(BackgroundTask),
   remoteControl: RemoteControlStatus.nullable(),
+  compactingSince: Timestamp.nullable(),
 });
 export type ConversationStatus = z.infer<typeof ConversationStatus>;
 

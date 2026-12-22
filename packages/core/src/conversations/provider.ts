@@ -100,6 +100,7 @@ export interface ProviderListener {
   rateLimit(window: RateLimitWindow): void;
   reminder(text: string): void;
   suggestion(text: string): void;
+  compacting(active: boolean): void;
   closed(error: string | null): void;
 }
 

@@ -59,6 +59,7 @@ const status = computed(
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
 );
 const threads = computed(() => threadItems(host.items));
@@ -330,6 +331,7 @@ watch(
             :threads="threads"
             :waiting="status.activity === 'waiting'"
             :tokens="status.tokens"
+            :compacting-since="status.compactingSince"
           />
           <TurnBlock
             v-else-if="block.kind === 'turn'"

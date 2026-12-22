@@ -37,6 +37,7 @@ const status = (remoteControl: RemoteControlStatus | null): ConversationStatus =
   tokens: null,
   background: [],
   remoteControl,
+  compactingSince: null,
 });
 
 describe('remoteControlView', () => {

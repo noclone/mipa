@@ -248,6 +248,7 @@ const status = (activity: ConversationStatus['activity']): ConversationStatus =>
   tokens: null,
   background: [],
   remoteControl: null,
+  compactingSince: null,
 });
 
 const permission = (requestId: string, toolName = 'Write'): BridgePermissionRequest => ({

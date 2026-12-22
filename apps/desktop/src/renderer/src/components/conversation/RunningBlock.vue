@@ -14,6 +14,7 @@ const props = defineProps<{
   threads: Threads;
   waiting: boolean;
   tokens: TokenUsage | null;
+  compactingSince: number | null;
 }>();
 
 const TICK_MS = 1000;
@@ -35,6 +36,11 @@ onBeforeUnmount(() => {
 const elapsed = computed(() =>
   props.block.startedAt === null ? null : formatDuration(now.value - props.block.startedAt),
 );
+const step = computed(() =>
+  props.compactingSince === null
+    ? { label: 'Working…', elapsed: elapsed.value }
+    : { label: 'Compacting conversation…', elapsed: formatDuration(now.value - props.compactingSince) },
+);
 const label = computed(() => (elapsed.value === null ? 'Working…' : `Working for ${elapsed.value}`));
 const tokens = computed(() =>
   props.tokens === null || totalTokens(props.tokens) === 0 ? null : formatTokens(totalTokens(props.tokens)),
@@ -48,10 +54,10 @@ const tokensTitle = computed(() => (props.tokens === null ? undefined : tokensDe
     <ActivityList :conversation-id="conversationId" :items="block.items" :cwd="cwd" :threads="threads" live />
     <div v-if="!waiting" class="working">
       <span class="spinner" aria-hidden="true" />
-      <span>Working…</span>
-      <span v-if="elapsed !== null || tokens !== null" class="stats">
-        <span v-if="elapsed !== null">{{ elapsed }}</span>
-        <span v-if="elapsed !== null && tokens !== null" class="separator" aria-hidden="true">·</span>
+      <span>{{ step.label }}</span>
+      <span v-if="step.elapsed !== null || tokens !== null" class="stats">
+        <span v-if="step.elapsed !== null">{{ step.elapsed }}</span>
+        <span v-if="step.elapsed !== null && tokens !== null" class="separator" aria-hidden="true">·</span>
         <span v-if="tokens !== null" :title="tokensTitle">{{ tokens }}</span>
       </span>
     </div>

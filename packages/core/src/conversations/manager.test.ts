@@ -161,6 +161,7 @@ describe('ConversationManager', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       queue: { messages: [], pause: null, editing: null },
     });
@@ -319,6 +320,7 @@ describe('ConversationManager', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     ]);
 
@@ -338,6 +340,7 @@ describe('ConversationManager', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     ]);
     provider.last.listener.turnEnded({ kind: 'completed' }, NO_TOKENS);
@@ -438,6 +441,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     const [first = ''] = provider.last.messageIds;
     await manager.rewind(conversationId, first, { conversation: true, files: false });
@@ -515,6 +519,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     manager.markSeen(conversationId);
     expect(statuses.at(-1)).toEqual([
@@ -531,6 +536,7 @@ describe('ConversationManager', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     ]);
   });
@@ -638,6 +644,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     expect(client.updates.at(-1)).toEqual({
       type: 'item',
@@ -668,6 +675,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     expect(() => manager.answerPermission(conversationId, 'r1', 'deny')).toThrow(CommandError);
   });
@@ -709,6 +717,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     expect(client.updates.at(-1)).toEqual({
       type: 'item',
@@ -747,6 +756,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     expect(() => manager.answerQuestion(conversationId, 'q1', { kind: 'declined' })).toThrow(CommandError);
   });
@@ -853,6 +863,7 @@ describe('ConversationManager', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
     manager.markSeen(conversationId);
     expect(manager.statuses().has(conversationId)).toBe(false);
@@ -1246,6 +1257,22 @@ describe('ConversationManager rewind', () => {
       available: false,
       reason: 'This conversation has no saved session yet.',
     });
+  });
+
+  it('says since when the conversation is being compacted, until it ends or the session closes', async () => {
+    const { manager, provider, conversationId, statuses, tick } = await setup();
+    await manager.prompt(conversationId, textPrompt('/compact'));
+    const since = () => statuses.at(-1)?.[1]?.compactingSince;
+    tick(500);
+    provider.last.listener.compacting(true);
+    expect(since()).toBe(1500);
+    tick(500);
+    provider.last.listener.compacting(false);
+    expect(since()).toBeNull();
+    provider.last.listener.compacting(true);
+    expect(since()).toBe(2000);
+    provider.last.listener.closed('gone');
+    expect(since()).toBeNull();
   });
 
   it('refuses to rewind to a message from before a compaction', async () => {

@@ -84,6 +84,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       b: {
         activity: 'running',
@@ -97,6 +98,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       c: {
         activity: 'idle',
@@ -110,6 +112,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     const after = statuses({
@@ -125,6 +128,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       b: {
         activity: 'idle',
@@ -138,6 +142,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       c: {
         activity: 'idle',
@@ -151,6 +156,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       d: {
         activity: 'running',
@@ -164,6 +170,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     expect(attentionChanges(before, after)).toEqual([
@@ -187,6 +194,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     const finished = statuses({
@@ -202,6 +210,7 @@ describe('attentionChanges', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     expect(attentionChanges(waiting, finished)).toEqual([{ conversationId: 'a', reason: 'finished' }]);
@@ -254,6 +263,7 @@ describe('where attention shows', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
     c: {
       activity: 'waiting',
@@ -267,6 +277,7 @@ describe('where attention shows', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
     d: {
       activity: 'idle',
@@ -280,6 +291,7 @@ describe('where attention shows', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
   });
 
@@ -330,6 +342,7 @@ describe('background badge', () => {
     tokens: null,
     background: [{ id: 'b1', kind: 'command', label: 'npm test', toolUseId: 'tool-1' }],
     remoteControl: null,
+    compactingSince: null,
   };
 
   it('marks an idle conversation that waits on background tasks', () => {

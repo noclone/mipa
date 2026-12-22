@@ -108,6 +108,7 @@ describe('ongoingConversations', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       c: {
         activity: 'running',
@@ -121,6 +122,7 @@ describe('ongoingConversations', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       d: {
         activity: 'idle',
@@ -134,6 +136,7 @@ describe('ongoingConversations', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       e: {
         activity: 'starting',
@@ -147,6 +150,7 @@ describe('ongoingConversations', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       g: {
         activity: 'waiting',
@@ -160,6 +164,7 @@ describe('ongoingConversations', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     expect(ongoingConversations(state, project, current, id('b'))).toEqual([
@@ -185,6 +190,7 @@ describe('ongoingConversations', () => {
         tokens: null,
         background: [{ id: 'b1', kind: 'agent', label: 'Mockups', toolUseId: null }],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     expect(ongoingConversations(state, project, current, null).map((entry) => [entry.id, entry.state])).toEqual([
@@ -304,6 +310,7 @@ describe('waitingCount', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       g: {
         activity: 'waiting',
@@ -317,6 +324,7 @@ describe('waitingCount', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       z: {
         activity: 'waiting',
@@ -330,6 +338,7 @@ describe('waitingCount', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
       b: {
         activity: 'idle',
@@ -343,6 +352,7 @@ describe('waitingCount', () => {
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     });
     expect(waitingCount(state, current)).toBe(2);

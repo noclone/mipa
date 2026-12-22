@@ -69,6 +69,7 @@ const statuses = new Map<ConversationId, ConversationStatus>([
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
   ],
   [
@@ -85,6 +86,7 @@ const statuses = new Map<ConversationId, ConversationStatus>([
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
   ],
   [
@@ -101,6 +103,7 @@ const statuses = new Map<ConversationId, ConversationStatus>([
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     },
   ],
 ]);
@@ -131,6 +134,7 @@ describe('sessionItems with background work', () => {
       tokens: null,
       background: [{ id: 'b1', kind: 'command', label: 'npm test', toolUseId: null }],
       remoteControl: null,
+      compactingSince: null,
     };
     const items = sessionItems(state, new Map([...statuses, ['old' as ConversationId, awaiting]]), null);
     expect(items.at(-1)).toEqual({

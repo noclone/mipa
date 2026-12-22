@@ -63,6 +63,7 @@ const statuses = (entries: Record<string, [ConversationActivity, boolean]>) =>
         tokens: null,
         background: [],
         remoteControl: null,
+        compactingSince: null,
       },
     ]),
   );

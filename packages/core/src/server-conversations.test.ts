@@ -199,6 +199,7 @@ describe('conversation methods over the socket', () => {
       tokens: null,
       background: [],
       remoteControl: null,
+      compactingSince: null,
     });
   });
 
