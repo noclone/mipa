@@ -1,13 +1,12 @@
 import {
   activePaneId,
-  type ConversationId,
   type LayoutNode,
   layoutPanes,
   MAX_TERMINAL_COMMANDS,
   PaneId,
   type PaneNode,
   type Project,
-  type ProjectId,
+  ProjectId,
   SplitId,
   type TerminalCommand,
   TerminalId,
@@ -16,12 +15,12 @@ import {
   type WorktreeSettings,
 } from '@mipa/protocol';
 import { z } from 'zod';
-import { findConversationPane, requireConversation } from '../conversation-commands';
 import { CommandError } from '../errors';
 import { splitPane } from '../layout';
 import { newTab, requireProject, tabUpdated } from '../tabs';
 import type { TerminalCommands, TerminalService } from '../terminals';
 import type { Workspace } from '../workspace';
+import { callerPane, callerProjectId, type ToolCaller } from './tool-caller';
 
 export interface AgentTool {
   readonly name: string;
@@ -99,18 +98,21 @@ const describePane = (
   }
 };
 
+const describeCaller = (state: WorkspaceState, caller: ToolCaller): Record<string, unknown> | null => {
+  if (caller.kind === 'outside') {
+    return null;
+  }
+  const { kind, ...id } = caller;
+  return { ...id, projectId: callerProjectId(state, caller), paneId: callerPane(state, caller)?.pane.id ?? null };
+};
+
 export const describeWorkspace = (
   state: WorkspaceState,
   terminals: TerminalService,
-  conversationId: ConversationId,
+  caller: ToolCaller,
 ): Record<string, unknown> => {
-  const conversation = requireConversation(state, conversationId);
   return {
-    you: {
-      conversationId,
-      projectId: conversation.projectId,
-      paneId: findConversationPane(state, conversationId)?.pane.id ?? null,
-    },
+    you: describeCaller(state, caller),
     activeProjectId: state.activeProjectId,
     projects: state.projects.map((project) => ({
       id: project.id,
@@ -134,19 +136,19 @@ export type TerminalPlacement = 'right' | 'below' | 'tab';
 
 export const openTerminalEvents = (
   state: WorkspaceState,
-  conversationId: ConversationId,
+  caller: ToolCaller,
   placement: TerminalPlacement,
   ids: { readonly paneId: PaneId; readonly splitId: SplitId; readonly terminalId: TerminalId; readonly tabId: string },
+  projectId?: ProjectId,
 ): WorkspaceEvent[] => {
-  const conversation = requireConversation(state, conversationId);
-  const project = requireProject(state, conversation.projectId);
+  const project = requireProject(state, projectId ?? callerProjectId(state, caller));
   const pane: PaneNode = {
     kind: 'pane',
     id: ids.paneId,
     content: { kind: 'terminal', terminalId: ids.terminalId, cwd: project.rootPath },
   };
-  const shown = placement === 'tab' ? null : findConversationPane(state, conversationId);
-  if (shown === null) {
+  const shown = placement === 'tab' ? null : callerPane(state, caller);
+  if (shown === null || shown.location.project.id !== project.id) {
     const tab = newTab({ newId: () => ids.tabId }, null, pane);
     return [{ type: 'tab.created', projectId: project.id, tab, index: project.tabs.length }];
   }
@@ -167,27 +169,29 @@ export const openTerminalEvents = (
   ];
 };
 
-const setupScriptOwner = (state: WorkspaceState, conversationId: ConversationId): Project => {
-  const project = requireProject(state, requireConversation(state, conversationId).projectId);
+const setupScriptOwner = (state: WorkspaceState, caller: ToolCaller, projectId?: ProjectId): Project => {
+  const project = requireProject(state, projectId ?? callerProjectId(state, caller));
   return project.worktree === null ? project : requireProject(state, project.worktree.parentId);
 };
 
 const SETUP_SCRIPT_USE =
   'When mipa creates a git worktree of the project and setup is not skipped, it runs the script in a "Setup" terminal of the worktree, from its root, with MIPA_ROOT_PATH (the main checkout), MIPA_WORKTREE_PATH and MIPA_WORKSPACE_NAME set. A new worktree only has the files git tracks: the script brings what the project needs that git ignores, such as installed dependencies (npm ci, uv sync) or ignored instruction files copied from the main checkout (cp "$MIPA_ROOT_PATH/CLAUDE.md" .).';
 
-export const ownTabTerminal = (state: WorkspaceState, conversationId: ConversationId): TerminalId => {
-  const shown = findConversationPane(state, conversationId);
+export const ownTabTerminal = (state: WorkspaceState, caller: ToolCaller): TerminalId => {
+  const shown = callerPane(state, caller);
   const panes = shown === null ? [] : layoutPanes(shown.location.tab.root);
   const recency = shown === null ? [] : [...shown.location.tab.panesByRecency].reverse();
   for (const paneId of recency) {
     const pane = panes.find((candidate) => candidate.id === paneId);
-    if (pane?.content.kind === 'terminal') {
+    if (pane?.content.kind === 'terminal' && pane.id !== shown?.pane.id) {
       return pane.content.terminalId;
     }
   }
   throw new CommandError(
     'not_found',
-    'your tab has no terminal: pass the terminalId of another terminal, from get_workspace, or open one with open_terminal',
+    caller.kind === 'outside'
+      ? 'you run outside mipa: pass the terminalId of a terminal, from get_workspace or open_terminal'
+      : 'your tab has no terminal: pass the terminalId of another terminal, from get_workspace, or open one with open_terminal',
   );
 };
 
@@ -229,7 +233,7 @@ export const describeCommands = (result: TerminalCommands, lines: number): strin
     : '(the shell of this terminal does not report its commands: read its lines instead)';
 };
 
-export const createAgentTools = (services: AgentToolServices, conversationId: ConversationId): AgentTool[] => [
+export const createAgentTools = (services: AgentToolServices, caller: ToolCaller): AgentTool[] => [
   defineTool({
     name: 'get_workspace',
     description:
@@ -237,8 +241,7 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
     input: {},
     readOnly: true,
     alwaysLoad: true,
-    run: async () =>
-      JSON.stringify(describeWorkspace(services.workspace.state, services.terminals, conversationId), null, 2),
+    run: async () => JSON.stringify(describeWorkspace(services.workspace.state, services.terminals, caller), null, 2),
   }),
   defineTool({
     name: 'get_state',
@@ -251,28 +254,28 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
   defineTool({
     name: 'open_terminal',
     description:
-      'Open a new terminal in your project, started in the project root, without taking the focus from the user. It opens next to your pane ("right" or "below"), or in a new tab ("tab", also used when your conversation is not shown). Returns the ids of the terminal and its pane.',
-    input: { placement: z.enum(['right', 'below', 'tab']).default('right') },
+      'Open a new terminal in your project, started in the project root, without taking the focus from the user. It opens next to your pane ("right" or "below"), or in a new tab ("tab", also used when you are not shown), or in a new tab of another project with projectId. Returns the ids of the terminal and its pane.',
+    input: { placement: z.enum(['right', 'below', 'tab']).default('right'), projectId: ProjectId.optional() },
     readOnly: false,
     alwaysLoad: true,
-    run: async ({ placement }) => {
+    run: async ({ placement, projectId }) => {
       const ids = {
         paneId: PaneId.parse(services.newId()),
         splitId: SplitId.parse(services.newId()),
         terminalId: TerminalId.parse(services.newId()),
         tabId: services.newId(),
       };
-      await services.workspace.update((state) => openTerminalEvents(state, conversationId, placement, ids));
+      await services.workspace.update((state) => openTerminalEvents(state, caller, placement, ids, projectId));
       return JSON.stringify({ terminalId: ids.terminalId, paneId: ids.paneId });
     },
   }),
   defineTool({
     name: 'get_setup_script',
-    description: `Read the worktree setup script of your project (of its main project when you work in a worktree). ${SETUP_SCRIPT_USE} Returns the script and its project; an empty script means none.`,
-    input: {},
+    description: `Read the worktree setup script of your project (of its main project when you work in a worktree). ${SETUP_SCRIPT_USE} Returns the script and its project; an empty script means none. projectId reads the one of another project.`,
+    input: { projectId: ProjectId.optional() },
     readOnly: true,
-    run: async () => {
-      const owner = setupScriptOwner(services.workspace.state, conversationId);
+    run: async ({ projectId }) => {
+      const owner = setupScriptOwner(services.workspace.state, caller, projectId);
       return JSON.stringify({
         projectId: owner.id,
         projectName: owner.name,
@@ -282,11 +285,11 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
   }),
   defineTool({
     name: 'set_setup_script',
-    description: `Set the worktree setup script of your project (of its main project when you work in a worktree), replacing the current one; an empty script removes it. ${SETUP_SCRIPT_USE} Use it when a new worktree lacks git-ignored files the project needs, after reading the current script with get_setup_script so you keep what it already does. It applies to worktrees created afterwards.`,
-    input: { setupScript: z.string().max(8000) },
+    description: `Set the worktree setup script of your project (of its main project when you work in a worktree), replacing the current one; an empty script removes it. ${SETUP_SCRIPT_USE} Use it when a new worktree lacks git-ignored files the project needs, after reading the current script with get_setup_script so you keep what it already does. It applies to worktrees created afterwards. projectId sets the one of another project.`,
+    input: { setupScript: z.string().max(8000), projectId: ProjectId.optional() },
     readOnly: false,
-    run: async ({ setupScript }) => {
-      const owner = setupScriptOwner(services.workspace.state, conversationId);
+    run: async ({ setupScript, projectId }) => {
+      const owner = setupScriptOwner(services.workspace.state, caller, projectId);
       await services.worktrees().setSettings(owner.id, { ...owner.worktreeSettings, setupScript });
       return JSON.stringify({ projectId: owner.id, projectName: owner.name, setupScript });
     },
@@ -304,9 +307,7 @@ export const createAgentTools = (services: AgentToolServices, conversationId: Co
     alwaysLoad: true,
     run: async ({ terminalId, lines, commands }) => {
       const terminal =
-        terminalId === undefined
-          ? ownTabTerminal(services.workspace.state, conversationId)
-          : TerminalId.parse(terminalId);
+        terminalId === undefined ? ownTabTerminal(services.workspace.state, caller) : TerminalId.parse(terminalId);
       if (commands !== undefined) {
         return describeCommands(services.terminals.commands(terminal, commands), lines);
       }

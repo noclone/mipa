@@ -140,6 +140,15 @@ describe('terminal manager', () => {
     await waitFor(() => client.output.includes('mode=review= home=/elsewhere= term=mipa='));
   });
 
+  it('tells a shell which terminal it runs in', async () => {
+    startManager();
+    const terminalId = await openTerminal();
+    const client = new RecordingClient();
+    manager.attach(terminalId, client);
+    manager.input(terminalId, 'echo "terminal=$MIPA_TERMINAL_ID="\n');
+    await waitFor(() => client.output.includes(`terminal=${terminalId}=`));
+  });
+
   it('gives a late client the screen so far, then only what follows', async () => {
     startManager();
     const terminalId = await openTerminal();

@@ -14,6 +14,7 @@ import type { TerminalCommands, TerminalService } from '../terminals';
 import { Workspace } from '../workspace';
 import { WorktreeService } from '../worktrees/service';
 import { type AgentTool, createAgentTools } from './agent-tools';
+import type { ToolCaller } from './tool-caller';
 
 const terminalStatuses = new Map<TerminalId, TerminalStatus>();
 const terminalCommands = new Map<TerminalId, TerminalCommands>();
@@ -60,8 +61,10 @@ const setup = async () => {
     conversationId: null,
   });
   const worktrees = new WorktreeService({ workspace, input: () => undefined, isBusy: () => false, newId });
+  const toolsFor = (caller: ToolCaller): AgentTool[] =>
+    createAgentTools({ workspace, terminals: fakeTerminals, worktrees: () => worktrees, newId }, caller);
   const toolsOf = (conversation: typeof conversationId): AgentTool[] =>
-    createAgentTools({ workspace, terminals: fakeTerminals, worktrees: () => worktrees, newId }, conversation);
+    toolsFor({ kind: 'conversation', conversationId: conversation });
   const tools = toolsOf(conversationId);
   const toolNamed = (name: string): AgentTool => {
     const found = tools.find((candidate) => candidate.name === name);
@@ -70,7 +73,7 @@ const setup = async () => {
     }
     return found;
   };
-  return { workspace, projectId, project, firstPane, conversationId, tools, toolsOf, toolNamed };
+  return { workspace, projectId, project, firstPane, conversationId, tools, toolsOf, toolsFor, toolNamed };
 };
 
 describe('agent tools', () => {
@@ -313,5 +316,50 @@ describe('agent tools', () => {
     const { toolNamed, project } = await setup();
     await expect(toolNamed('set_setup_script').run({})).rejects.toThrow();
     expect(project().worktreeSettings.setupScript).toBe('');
+  });
+
+  const runAs = (tools: readonly AgentTool[], name: string, input: unknown): Promise<string> => {
+    const tool = tools.find((candidate) => candidate.name === name);
+    if (tool === undefined) {
+      throw new Error(`no tool ${name}`);
+    }
+    return tool.run(input);
+  };
+
+  it('places an agent that runs in a terminal by its terminal', async () => {
+    const { workspace, projectId, project, toolsFor } = await setup();
+    const { paneId, tabId } = await workspace.execute('tab.create', { projectId });
+    const { terminalId } = await workspace.execute('pane.openTerminal', { paneId });
+    const tools = toolsFor({ kind: 'terminal', terminalId });
+    expect(JSON.parse(await runAs(tools, 'get_workspace', {})).you).toEqual({ terminalId, projectId, paneId });
+    await expect(runAs(tools, 'read_terminal', {})).rejects.toThrow('your tab has no terminal');
+    const opened = JSON.parse(await runAs(tools, 'open_terminal', {}));
+    const tab = project().tabs.find((candidate) => candidate.id === tabId);
+    expect(layoutPanes(tab?.root as never).map((pane) => pane.id)).toEqual([paneId, opened.paneId]);
+    terminalCommands.set(opened.terminalId, { reported: true, commands: [] });
+    expect(await runAs(tools, 'read_terminal', { commands: 1 })).toBe('(no command has run in this terminal yet)');
+  });
+
+  it('opens a terminal in a tab of another project when asked', async () => {
+    const { workspace, projectId, project, toolsOf, conversationId } = await setup();
+    const { projectId: otherId } = await workspace.execute('project.add', { rootPath: '/work/other' });
+    const before = project().tabs;
+    const opened = JSON.parse(await runAs(toolsOf(conversationId), 'open_terminal', { projectId: otherId }));
+    const other = workspace.state.projects.find((candidate) => candidate.id === otherId);
+    expect(other?.tabs.at(-1)?.root).toMatchObject({ id: opened.paneId, content: { cwd: '/work/other' } });
+    expect(project().tabs).toEqual(before);
+    expect(projectId).not.toBe(otherId);
+  });
+
+  it('asks an agent outside mipa to name the project or the terminal', async () => {
+    const { projectId, project, toolsFor } = await setup();
+    const tools = toolsFor({ kind: 'outside' });
+    expect(JSON.parse(await runAs(tools, 'get_workspace', {})).you).toBeNull();
+    await expect(runAs(tools, 'open_terminal', {})).rejects.toThrow('pass projectId');
+    await expect(runAs(tools, 'get_setup_script', {})).rejects.toThrow('pass projectId');
+    await expect(runAs(tools, 'read_terminal', {})).rejects.toThrow('pass the terminalId');
+    await runAs(tools, 'open_terminal', { projectId });
+    expect(project().tabs).toHaveLength(2);
+    expect(JSON.parse(await runAs(tools, 'get_setup_script', { projectId })).projectId).toBe(projectId);
   });
 });

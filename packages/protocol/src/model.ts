@@ -176,6 +176,7 @@ export const RESERVED_ENV_NAMES: readonly string[] = [
   'MIPA_ORIGINAL_PATH',
   'MIPA_CLIPBOARD_INBOX',
   'MIPA_CONVERSATION_ID',
+  'MIPA_TERMINAL_ID',
 ];
 
 export const ToolRule = z.string().trim().min(1);

@@ -3,16 +3,19 @@ import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { type ConversationId, type ConversationStatus, Name, type ProjectId } from '@mipa/protocol';
-import { createAgentTools } from './conversations/agent-tools';
+import { type AgentTool, createAgentTools } from './conversations/agent-tools';
 import { ClaudeProvider } from './conversations/claude-provider';
 import { ClipboardLog } from './conversations/clipboard-log';
 import { shimEnvironment, writeShims } from './conversations/clipboard-shims';
+import { createConversationTools } from './conversations/conversation-tools';
 import { InterruptionLog } from './conversations/interruptions';
 import { ConversationManager } from './conversations/manager';
 import { createMethodTools } from './conversations/method-tools';
 import type { AgentProvider } from './conversations/provider';
 import { QueuedMessageStore } from './conversations/queued-messages';
+import type { ToolCaller } from './conversations/tool-caller';
 import { childEnvironment, findExecutable } from './environment';
+import { createExternalTools } from './external-tools';
 import { FileManager } from './files';
 import { GitManager } from './git';
 import { type CoreServices, createMethodRunner, type MethodRunner } from './method-runner';
@@ -187,6 +190,22 @@ export const startDaemon = async (
       log,
       ...(bridgeClient === undefined ? {} : { client: bridgeClient }),
     });
+    const toolsOf = (caller: ToolCaller): AgentTool[] => [
+      ...createAgentTools(
+        { workspace, terminals, worktrees: (): WorktreeService => worktrees, newId: randomUUID },
+        caller,
+      ),
+      ...createConversationTools({ workspace, conversations: (): ConversationManager => conversations }),
+      ...createTodoTools(
+        {
+          workspace,
+          work: (): TodoWork => todoWork,
+          imagePath: (owner, todo, image) => todoImages.path(owner, todo, image),
+        },
+        caller,
+      ),
+      ...createMethodTools({ workspace, runner: (): MethodRunner => methodRunner }, caller),
+    ];
     const conversations = new ConversationManager(workspace, {
       provider,
       remoteControl,
@@ -198,21 +217,7 @@ export const startDaemon = async (
       queue: queuedMessages,
       worktreesFolder: (projectId): Promise<string | null> => worktrees.worktreesFolder(projectId),
       sessionEnv: (conversationId) => shimEnvironment(process.env, shimDirectory, clipboard.inbox, conversationId),
-      tools: (conversationId) => [
-        ...createAgentTools(
-          { workspace, terminals, worktrees: (): WorktreeService => worktrees, newId: randomUUID },
-          conversationId,
-        ),
-        ...createTodoTools(
-          {
-            workspace,
-            work: (): TodoWork => todoWork,
-            imagePath: (owner, todo, image) => todoImages.path(owner, todo, image),
-          },
-          conversationId,
-        ),
-        ...createMethodTools({ workspace, runner: (): MethodRunner => methodRunner }, conversationId),
-      ],
+      tools: (conversationId) => toolsOf({ kind: 'conversation', conversationId }),
     });
     conversations.start();
     const files = new FileManager(workspace);
@@ -258,6 +263,7 @@ export const startDaemon = async (
       worktrees,
       agents: todoWork,
       todoImages,
+      externalTools: createExternalTools({ workspace, tools: toolsOf }),
     };
     const methodRunner = createMethodRunner(coreServices);
     await rm(socketPath, { force: true });

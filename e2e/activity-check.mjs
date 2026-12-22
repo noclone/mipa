@@ -2,6 +2,8 @@ import { execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startFakeMcpOAuth } from './fake-mcp-oauth.mjs';
 
 const [electron, appDir, runtimeBase, stateBase, userData, outDir, projectDir, configHome, otherDir, phase] =
@@ -3356,6 +3358,83 @@ try {
     check('the queue is gone', await evaluate(`document.querySelector('.queue') === null`));
     await waitIdle('the merged turn is done', 180000);
     await shot('q9-sent-all');
+  } else if (phase === 'externaltools') {
+    const { projectId } = await core.call('project.add', { rootPath: projectDir, name: 'external' });
+    await core.call('project.activate', { projectId });
+    const { paneId } = await core.call('tab.create', { projectId });
+    const { terminalId } = await core.call('pane.openTerminal', { paneId });
+    await sleep(1500);
+    const lastCommand = async (command, timeout = 60000) => {
+      await core.call('terminal.input', { terminalId, data: `${command}\r` });
+      const deadline = Date.now() + timeout;
+      while (Date.now() < deadline) {
+        await sleep(300);
+        const [last] = (await core.call('terminal.commands', { terminalId, limit: 1 })).commands;
+        if (last?.command === command && !last.running) return last;
+      }
+      return null;
+    };
+    const variable = await lastCommand('echo "id=$MIPA_TERMINAL_ID"');
+    check('the shell knows its terminal', variable?.output === `id=${terminalId}`, JSON.stringify(variable));
+
+    const relay = path.resolve(appDir, 'out/main/mcp.js');
+    const { MIPA_CONVERSATION_ID: _conversation, MIPA_PROFILE: _profile, ...relayEnv } = baseEnv;
+    const connectRelay = async (env) => {
+      const client = new Client({ name: 'e2e', version: '1' });
+      await client.connect(
+        new StdioClientTransport({
+          command: path.resolve(electron),
+          args: [relay],
+          env: { ...relayEnv, XDG_RUNTIME_DIR: runtimeBase, ELECTRON_RUN_AS_NODE: '1', ...env },
+        }),
+      );
+      return client;
+    };
+    const client = await connectRelay({ MIPA_TERMINAL_ID: terminalId });
+    const call = async (name, args = {}) => {
+      const result = await client.callTool({ name, arguments: args });
+      return { text: result.content[0].text, isError: result.isError === true };
+    };
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    check('the relay serves the tools', names.includes('conversation_status') && !names.includes('start_agent'));
+    const { you } = JSON.parse((await call('get_workspace')).text);
+    check('the relay is placed in its terminal', you?.paneId === paneId && you?.projectId === projectId);
+    const opened = await call('open_terminal', { placement: 'right' });
+    check('a terminal opens beside it', !opened.isError, opened.text);
+    await waitFor('the window shows both terminals', `document.querySelectorAll('.xterm-screen').length === 2`, 15000);
+    await shot('x1-terminal-opened-by-the-relay');
+    const statuses = await call('conversation_status');
+    check('the status of the agents is readable', Array.isArray(JSON.parse(statuses.text).conversations));
+    const refused = await call('project_remove', { projectId });
+    check('deleting a project is refused', refused.isError && refused.text.includes('delete work'), refused.text);
+    const typed = await call('terminal_input', { terminalId, data: 'y' });
+    check('typing into its own terminal is refused', typed.isError, typed.text);
+    await client.close();
+    const inner = await connectRelay({ MIPA_CONVERSATION_ID: 'some-conversation' });
+    check('an agent of mipa gets no second set of tools', (await inner.listTools()).tools.length === 0);
+    await inner.close();
+
+    const claudeDir = path.join(runtimeBase, 'claude-config');
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeDir, '.claude.json'),
+      JSON.stringify({
+        hasCompletedOnboarding: true,
+        projects: { [fs.realpathSync(projectDir)]: { hasTrustDialogAccepted: true } },
+      }),
+    );
+    const quote = (value) => `'${value}'`;
+    const added = await lastCommand(
+      `CLAUDE_CONFIG_DIR=${quote(claudeDir)} claude mcp add --scope user mipa-external --env ELECTRON_RUN_AS_NODE=1 -- ${quote(path.resolve(electron))} ${quote(relay)}`,
+    );
+    check('claude accepts the command that adds the server', added?.exitCode === 0, JSON.stringify(added));
+    const listed = await lastCommand(`CLAUDE_CONFIG_DIR=${quote(claudeDir)} claude mcp list`);
+    check(
+      'claude connects to it',
+      /mipa-external:[\s\S]*✔ Connected/.test(listed?.output ?? ''),
+      JSON.stringify(listed),
+    );
+    await shot('x2-claude-mcp-list');
   } else if (phase === 'terminals') {
     const SEPARATOR = '──────── mipa restarted ────────';
     const historyDir = path.join(stateBase, 'mipa', 'terminals');

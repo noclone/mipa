@@ -1,5 +1,6 @@
 import type { MethodName, MethodResult, ParsedMethodParams, WorkspaceMethodName } from '@mipa/protocol';
 import type { ConversationClient, ConversationService } from './conversations/manager';
+import type { ExternalToolsApi } from './external-tools';
 import type { FileService, FilesClient } from './files';
 import type { GitClient, GitService } from './git';
 import type { TerminalClient, TerminalService } from './terminals';
@@ -37,6 +38,7 @@ export interface CoreServices {
   readonly worktrees: WorktreeApi;
   readonly agents: AgentsApi;
   readonly todoImages: TodoImagesApi;
+  readonly externalTools: ExternalToolsApi;
 }
 
 export const CLIENT_METHOD_NAMES = [
@@ -110,6 +112,7 @@ const ownHandlers = ({
   worktrees,
   agents,
   todoImages,
+  externalTools,
 }: CoreServices): { [M in OwnHandlerName]: Handler<M> } => ({
   'terminal.inspect': ({ terminalId }) => terminals.inspect(terminalId),
   'terminal.commands': ({ terminalId, limit }) => terminals.commands(terminalId, limit),
@@ -197,6 +200,9 @@ const ownHandlers = ({
   'git.sequencer': async ({ projectId, operation, action, identity }) => ({
     outcome: await git.sequencer(projectId, operation, action, identity),
   }),
+
+  'tools.list': ({ terminalId }) => externalTools.list(terminalId),
+  'tools.call': ({ terminalId, name, input }) => externalTools.call(terminalId, name, input),
 
   'agents.workOnTodos': ({ projectId }) => agents.workOnTodos(projectId),
 

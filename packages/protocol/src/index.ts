@@ -183,6 +183,7 @@ export {
   type TerminalMethodName,
   type TodoImageMethodName,
   TodoImageUpload,
+  type ToolsMethodName,
   type WorkspaceMethodName,
   type WorktreeMethodName,
 } from './methods';

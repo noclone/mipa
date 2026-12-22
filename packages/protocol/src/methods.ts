@@ -724,6 +724,28 @@ export const methods = {
     params: z.object({ terminalId: TerminalId, cols: TerminalDimension, rows: TerminalDimension }),
     result: Empty,
   },
+  'tools.list': {
+    params: z.object({ terminalId: TerminalId.nullable() }),
+    result: z.object({
+      tools: z.array(
+        z.object({
+          name: z.string().min(1),
+          description: z.string(),
+          inputSchema: z.record(z.string(), z.unknown()),
+          readOnly: z.boolean(),
+          alwaysLoad: z.boolean(),
+        }),
+      ),
+    }),
+  },
+  'tools.call': {
+    params: z.object({
+      terminalId: TerminalId.nullable(),
+      name: z.string().min(1),
+      input: z.record(z.string(), z.unknown()),
+    }),
+    result: z.object({ text: z.string(), isError: z.boolean() }),
+  },
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;
@@ -771,6 +793,7 @@ export type GitMethodName = Extract<MethodName, `git.${string}`>;
 export type WorktreeMethodName = Extract<MethodName, `worktree.${string}`>;
 export type AgentsMethodName = Extract<MethodName, `agents.${string}`>;
 export type TodoImageMethodName = Extract<MethodName, `todoImage.${string}`>;
+export type ToolsMethodName = Extract<MethodName, `tools.${string}`>;
 export type WorkspaceMethodName = Exclude<
   MethodName,
   | TerminalMethodName
@@ -780,6 +803,7 @@ export type WorkspaceMethodName = Exclude<
   | WorktreeMethodName
   | AgentsMethodName
   | TodoImageMethodName
+  | ToolsMethodName
 >;
 export type MethodParams<M extends MethodName> = z.input<(typeof methods)[M]['params']>;
 export type ParsedMethodParams<M extends MethodName> = z.output<(typeof methods)[M]['params']>;

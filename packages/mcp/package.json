@@ -1,0 +1,17 @@
+{
+  "name": "@mipa/mcp",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@mipa/client": "*",
+    "@mipa/core": "*",
+    "@mipa/protocol": "*",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

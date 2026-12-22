@@ -12,7 +12,9 @@ import { CLIENT_METHOD_NAMES, type CoreServices, createMethodRunner, type Method
 import { createTodoTools } from '../todos/todo-tools';
 import { Workspace } from '../workspace';
 import { type AgentTool, createAgentTools } from './agent-tools';
+import { createConversationTools } from './conversation-tools';
 import { createMethodTools, METHOD_EXPOSURE, methodToolName } from './method-tools';
+import type { ToolCaller } from './tool-caller';
 
 const setup = async () => {
   let counter = 0;
@@ -57,7 +59,7 @@ const setup = async () => {
     git: { status: async () => null },
   } as unknown as CoreServices);
   const tools = (conversationId: typeof inProject, use: Pick<MethodRunner, 'run'> = recorder): AgentTool[] =>
-    createMethodTools({ workspace, runner: () => use }, conversationId);
+    createMethodTools({ workspace, runner: () => use }, { kind: 'conversation', conversationId });
   const toolNamed = (conversationId: typeof inProject, name: string, use?: Pick<MethodRunner, 'run'>): AgentTool => {
     const found = tools(conversationId, use).find((candidate) => candidate.name === name);
     if (found === undefined) {
@@ -83,9 +85,12 @@ describe('method tools', () => {
     const names = tools(inProject).map((tool) => tool.name);
     expect(names).toEqual(exposed);
     expect(Object.keys(METHOD_EXPOSURE).sort()).toEqual(Object.keys(methods).sort());
-    const handWritten = [...createAgentTools({} as never, inProject), ...createTodoTools({} as never, inProject)].map(
-      (tool) => tool.name,
-    );
+    const caller: ToolCaller = { kind: 'conversation', conversationId: inProject };
+    const handWritten = [
+      ...createAgentTools({} as never, caller),
+      ...createConversationTools({} as never),
+      ...createTodoTools({} as never, caller),
+    ].map((tool) => tool.name);
     const all = [...handWritten, ...names];
     expect(new Set(all).size).toBe(all.length);
     for (const name of all) {
@@ -186,5 +191,66 @@ describe('method tools', () => {
       'worktree.delete',
       'conversation.rewind',
     ]);
+  });
+
+  const externalRun = (
+    { workspace, calls }: Awaited<ReturnType<typeof setup>>,
+    caller: ToolCaller,
+  ): ((name: string, input: unknown) => Promise<string>) => {
+    const runner: Pick<MethodRunner, 'run'> = {
+      run: async (method, params) => {
+        calls.push([method, params]);
+        return {} as never;
+      },
+    };
+    const tools = createMethodTools({ workspace, runner: () => runner }, caller);
+    return async (name, input) => {
+      const tool = tools.find((candidate) => candidate.name === name);
+      if (tool === undefined) {
+        throw new Error(`no tool ${name}`);
+      }
+      return tool.run(input);
+    };
+  };
+
+  it('refuses an agent it does not run what can delete work', async () => {
+    const context = await setup();
+    const { projectId, worktreeId, inOther, calls } = context;
+    const run = externalRun(context, { kind: 'outside' });
+    const rewind = { conversationId: inOther, messageId: 'm', conversation: true };
+    const refused: [string, unknown][] = [
+      ['project_remove', { projectId }],
+      ['worktree_delete', { projectId: worktreeId, force: false }],
+      ['worktree_delete_branch', { parentId: projectId, branch: 'salmon' }],
+      ['worktree_run_cleanup', {}],
+      ['git_discard', { projectId, section: 'changes', paths: ['a.txt'] }],
+      ['git_remote', { projectId, action: 'forcePush' }],
+      ['conversation_rewind', { ...rewind, files: true }],
+    ];
+    for (const [name, input] of refused) {
+      await expect(run(name, input), name).rejects.toThrow('This can delete work for good');
+    }
+    expect(calls).toEqual([]);
+    await run('git_remote', { projectId, action: 'push' });
+    await run('conversation_rewind', { ...rewind, files: false });
+    expect(calls.map(([method]) => method)).toEqual(['git.remote', 'conversation.rewind']);
+  });
+
+  it('refuses an agent in a terminal what would close or type into that terminal', async () => {
+    const context = await setup();
+    const { workspace, projectId, calls } = context;
+    const own = await workspace.execute('tab.create', { projectId });
+    const { terminalId } = await workspace.execute('pane.openTerminal', { paneId: own.paneId });
+    const other = await workspace.execute('tab.create', { projectId });
+    const run = externalRun(context, { kind: 'terminal', terminalId });
+    const refusal = 'the terminal you run in';
+    await expect(run('pane_close', { paneId: own.paneId })).rejects.toThrow(refusal);
+    await expect(run('tab_close', { tabId: own.tabId })).rejects.toThrow(refusal);
+    await expect(run('terminal_input', { terminalId, data: 'y' })).rejects.toThrow(refusal);
+    expect(calls).toEqual([]);
+    await run('pane_close', { paneId: other.paneId });
+    await run('tab_close', { tabId: other.tabId });
+    await run('terminal_input', { terminalId: 'another', data: 'y' });
+    expect(calls).toHaveLength(3);
   });
 });

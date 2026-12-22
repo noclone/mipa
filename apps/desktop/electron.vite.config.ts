@@ -11,6 +11,7 @@ export default defineConfig({
         input: {
           index: entry('./src/main/index.ts'),
           core: entry('../../packages/core/src/main.ts'),
+          mcp: entry('../../packages/mcp/src/main.ts'),
         },
       },
     },

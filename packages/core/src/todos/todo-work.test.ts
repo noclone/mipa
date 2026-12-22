@@ -71,9 +71,10 @@ const setup = async () => {
     (await workspace.execute('todo.add', { projectId, text })).todoId;
   const todos = () => workspace.state.projects.find((project) => project.id === projectId)?.todos ?? [];
   const tool = (conversationId: ConversationId, name: string) => {
-    const found = createTodoTools({ workspace, work: () => work, imagePath }, conversationId).find(
-      (candidate) => candidate.name === name,
-    );
+    const found = createTodoTools(
+      { workspace, work: () => work, imagePath },
+      { kind: 'conversation', conversationId },
+    ).find((candidate) => candidate.name === name);
     if (found === undefined) {
       throw new Error(`no tool ${name}`);
     }

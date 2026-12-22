@@ -83,6 +83,8 @@ export const defaultShell = (env: NodeJS.ProcessEnv = process.env): ShellCommand
   return { file, args: ['-l'] };
 };
 
+export const TERMINAL_VARIABLE = 'MIPA_TERMINAL_ID';
+
 export const terminalEnvironment = (base: NodeJS.ProcessEnv): Record<string, string> => {
   const env = childEnvironment(base);
   env.TERM = 'xterm-256color';
@@ -469,7 +471,10 @@ export class TerminalManager implements TerminalService {
     }
     for (const [terminalId, { cwd, projectId }] of wanted) {
       if (!this.#sessions.has(terminalId)) {
-        const env = terminalEnvironment({ ...this.#baseEnv, ...agentOfProject(state, projectId).env });
+        const env = {
+          ...terminalEnvironment({ ...this.#baseEnv, ...agentOfProject(state, projectId).env }),
+          [TERMINAL_VARIABLE]: terminalId,
+        };
         this.#spawn(
           terminalId,
           cwd,

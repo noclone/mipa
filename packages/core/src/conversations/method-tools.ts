@@ -1,16 +1,10 @@
-import {
-  type ConversationId,
-  type MethodName,
-  methods,
-  type ParsedMethodParams,
-  type WorkspaceState,
-} from '@mipa/protocol';
+import { type MethodName, methods, type ParsedMethodParams, type WorkspaceState } from '@mipa/protocol';
 import { z } from 'zod';
-import { requireConversation } from '../conversation-commands';
 import type { ClientMethodName, MethodRunner, ServiceMethodName } from '../method-runner';
 import { requireProject } from '../tabs';
 import type { Workspace } from '../workspace';
 import type { AgentTool } from './agent-tools';
+import { callerPane, callerProjectId, type ToolCaller } from './tool-caller';
 
 interface ExposedMethod {
   readonly description: string;
@@ -27,6 +21,7 @@ type MethodExposure = {
 
 const STREAM = 'streams to a connected client, which an agent is not';
 const BASE64_IMAGE = 'carries an image as base64 data, which an agent cannot use';
+const EXTERNAL = 'serves these tools to the agents that mipa does not run';
 const HUMAN_ONLY = 'only the user answers the requests of agents';
 const ids = 'Ids come from get_state.';
 
@@ -196,6 +191,8 @@ export const METHOD_EXPOSURE: MethodExposure = {
   'terminal.commands': excluded('served by the read_terminal tool'),
   'terminal.input': write('Type text into a terminal, as keystrokes (end a command with "\\r").'),
   'terminal.resize': excluded('the size of a terminal follows its pane in the window'),
+  'tools.list': excluded(EXTERNAL),
+  'tools.call': excluded(EXTERNAL),
   'worktree.context': read('What the creation of a worktree of a project starts from: repository, default base.'),
   'worktree.create': write(
     'Create a git worktree of a project as a new mipa project, on a new or existing branch, optionally running the setup script. Returns its project id.',
@@ -219,19 +216,57 @@ export const methodToolName = (method: MethodName): string =>
   method.replace('.', '_').replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 
 const YOUR_OWN = 'This would end your own conversation, so mipa refuses it from you; ask the user to do it in mipa.';
+const YOUR_TERMINAL =
+  'This acts on the terminal you run in, so mipa refuses it from you; ask the user to do it in mipa.';
+const DESTRUCTIVE =
+  'This can delete work for good, so mipa refuses it from an agent it does not run. Do not do it another way: ask the user to do it in the mipa window.';
 
-type SelfCheck = (state: WorkspaceState, caller: ConversationId, params: Record<string, unknown>) => boolean;
+type Check<Caller> = (state: WorkspaceState, caller: Caller, params: Record<string, unknown>) => boolean;
+type Checks<Caller> = Partial<Record<ServiceMethodName, Check<Caller>>>;
 
-const callerProject = (state: WorkspaceState, caller: ConversationId) =>
-  requireProject(state, requireConversation(state, caller).projectId);
+const callerProject = (state: WorkspaceState, caller: ToolCaller) =>
+  requireProject(state, callerProjectId(state, caller));
 
-const ENDS_CALLER: Partial<Record<ServiceMethodName, SelfCheck>> = {
+const ENDS_CONVERSATION: Checks<Extract<ToolCaller, { kind: 'conversation' }>> = {
   'project.remove': (state, caller, { projectId }) => {
     const project = callerProject(state, caller);
     return project.id === projectId || project.worktree?.parentId === projectId;
   },
   'worktree.delete': (state, caller, { projectId }) => callerProject(state, caller).id === projectId,
-  'conversation.rewind': (_state, caller, { conversationId }) => conversationId === caller,
+  'conversation.rewind': (_state, { conversationId }, params) => params.conversationId === conversationId,
+};
+
+const ACTS_ON_TERMINAL: Checks<Extract<ToolCaller, { kind: 'terminal' }>> = {
+  'pane.close': (state, caller, { paneId }) => callerPane(state, caller)?.pane.id === paneId,
+  'tab.close': (state, caller, { tabId }) => callerPane(state, caller)?.location.tab.id === tabId,
+  'terminal.input': (_state, { terminalId }, params) => params.terminalId === terminalId,
+};
+
+const DELETES_WORK: Checks<ToolCaller> = {
+  'project.remove': () => true,
+  'worktree.delete': () => true,
+  'worktree.deleteBranch': () => true,
+  'worktree.runCleanup': () => true,
+  'git.discard': () => true,
+  'git.remote': (_state, _caller, { action }) => action === 'forcePush',
+  'conversation.rewind': (_state, _caller, { files }) => files === true,
+};
+
+const refusal = (
+  state: WorkspaceState,
+  caller: ToolCaller,
+  method: ServiceMethodName,
+  params: Record<string, unknown>,
+): string | null => {
+  if (caller.kind === 'conversation') {
+    return ENDS_CONVERSATION[method]?.(state, caller, params) === true ? YOUR_OWN : null;
+  }
+  if (DELETES_WORK[method]?.(state, caller, params) === true) {
+    return DESTRUCTIVE;
+  }
+  return caller.kind === 'terminal' && ACTS_ON_TERMINAL[method]?.(state, caller, params) === true
+    ? YOUR_TERMINAL
+    : null;
 };
 
 export interface MethodToolServices {
@@ -246,7 +281,7 @@ const exposedMethods = (): [ServiceMethodName, ExposedMethod][] =>
 
 const methodTool = (
   services: MethodToolServices,
-  caller: ConversationId,
+  caller: ToolCaller,
   method: ServiceMethodName,
   exposure: ExposedMethod,
 ): AgentTool => {
@@ -261,8 +296,9 @@ const methodTool = (
       if (!parsed.success) {
         throw new Error(z.prettifyError(parsed.error));
       }
-      if (ENDS_CALLER[method]?.(services.workspace.state, caller, parsed.data) === true) {
-        throw new Error(YOUR_OWN);
+      const refused = refusal(services.workspace.state, caller, method, parsed.data);
+      if (refused !== null) {
+        throw new Error(refused);
       }
       return JSON.stringify(
         await services.runner().run(method, parsed.data as ParsedMethodParams<typeof method>),
@@ -273,5 +309,5 @@ const methodTool = (
   };
 };
 
-export const createMethodTools = (services: MethodToolServices, conversationId: ConversationId): AgentTool[] =>
-  exposedMethods().map(([method, exposure]) => methodTool(services, conversationId, method, exposure));
+export const createMethodTools = (services: MethodToolServices, caller: ToolCaller): AgentTool[] =>
+  exposedMethods().map(([method, exposure]) => methodTool(services, caller, method, exposure));

@@ -137,6 +137,12 @@ beforeEach(async () => {
           throw new Error('no TODO images in this test');
         },
       },
+      externalTools: {
+        list: () => ({ tools: [] }),
+        call: async () => {
+          throw new Error('no external tools in this test');
+        },
+      },
     },
     { onInternalError: () => undefined },
   );

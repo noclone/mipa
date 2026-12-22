@@ -18,6 +18,7 @@
     "@fontsource-variable/geist-mono": "5.3.0",
     "@mipa/client": "*",
     "@mipa/core": "*",
+    "@mipa/mcp": "*",
     "@mipa/protocol": "*",
     "@vitejs/plugin-vue": "6.0.11",
     "@xterm/addon-fit": "0.11.0",
