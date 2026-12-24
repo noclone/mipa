@@ -2,6 +2,9 @@
 
 An IDE for coding agents: Electron + Vue app (`apps/desktop`), a core daemon (`packages/core`), the typed protocol (`packages/protocol`) and its client (`packages/client`). Read `docs/decisions.md` before changing a behaviour; update it with the change.
 
+## Building on Claude Code
+- mipa is built on Claude Code's own features. For any new feature, first look thoroughly for a way to plug into the native one. Propose a reimplementation only when that is impossible, and explain why.
+
 ## Public repository
 - This repository is public. Code, tests, fixtures, docs and commit messages never mention anything personal: other projects, local paths, user names, accounts, machines, private tools, hooks or conventions. Use neutral examples (`/home/me`, `ada`, `example.com`).
 
